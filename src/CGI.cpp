@@ -6,7 +6,7 @@
 /*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/12 20:01:11 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/11/12 20:01:11 by yaamaich         ###   ########.fr       */
+/*   Updated: 2026/11/15 00:00:00 by copilot         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -32,6 +32,15 @@ static std::string readAllFromPipe(int fd)
     return out;
 }
 
+static void freeEnvironment(char** envp)
+{
+    if (!envp)
+        return;
+    for (size_t i = 0; envp[i] != NULL; ++i)
+        delete [] envp[i];
+    delete [] envp;
+}
+
 char** CGI::buildEnvironment(const std::string& scriptPath,
                             const std::string& method,
                             const std::string& queryString,
@@ -52,7 +61,8 @@ char** CGI::buildEnvironment(const std::string& scriptPath,
     char** envp = new char*[env.size() + 1];
     for (size_t i = 0; i < env.size(); ++i)
     {
-        envp[i] = strdup(env[i].c_str());
+        envp[i] = new char[env[i].size() + 1];
+        std::strcpy(envp[i], env[i].c_str());
     }
     envp[env.size()] = NULL;
     return envp;
@@ -65,16 +75,28 @@ std::string CGI::execute(const std::string& scriptPath,
                          const std::string& body,
                          const std::string& contentType) const
 {
+    if (scriptPath.empty() || interpreter.empty())
+        return "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+
     int inPipe[2];
     int outPipe[2];
     if (pipe(inPipe) < 0 || pipe(outPipe) < 0)
         return "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
 
     pid_t pid = fork();
+    if (pid == -1)
+    {
+        close(inPipe[0]);
+        close(inPipe[1]);
+        close(outPipe[0]);
+        close(outPipe[1]);
+        return "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+    }
+
     if (pid == 0)
     {
-        dup2(inPipe[0], STDIN_FILENO);
-        dup2(outPipe[1], STDOUT_FILENO);
+        if (dup2(inPipe[0], STDIN_FILENO) < 0 || dup2(outPipe[1], STDOUT_FILENO) < 0)
+            _exit(1);
 
         close(inPipe[0]);
         close(inPipe[1]);
@@ -82,15 +104,14 @@ std::string CGI::execute(const std::string& scriptPath,
         close(outPipe[1]);
 
         char* argv[] = {
-            strdup(interpreter.c_str()),
-            strdup(scriptPath.c_str()),
+            const_cast<char*>(interpreter.c_str()),
+            const_cast<char*>(scriptPath.c_str()),
             NULL
         };
 
         char** envp = buildEnvironment(scriptPath, method, queryString, body, contentType);
-
         execve(interpreter.c_str(), argv, envp);
-
+        freeEnvironment(envp);
         _exit(1);
     }
 
@@ -98,7 +119,16 @@ std::string CGI::execute(const std::string& scriptPath,
     close(outPipe[1]);
 
     if (!body.empty())
-        write(inPipe[1], body.c_str(), body.size());
+    {
+        size_t written = 0;
+        while (written < body.size())
+        {
+            ssize_t n = write(inPipe[1], body.c_str() + written, body.size() - written);
+            if (n <= 0)
+                break;
+            written += static_cast<size_t>(n);
+        }
+    }
 
     close(inPipe[1]);
 
@@ -108,7 +138,7 @@ std::string CGI::execute(const std::string& scriptPath,
     std::string output = readAllFromPipe(outPipe[0]);
     close(outPipe[0]);
 
-    if (WIFEXITED(status) && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
         return output;
 
     return "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
