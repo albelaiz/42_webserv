@@ -48,12 +48,14 @@ char** CGI::buildEnvironment(const std::string& scriptPath,
                             const std::string& contentType)
 {
     std::vector<std::string> env;
+    std::ostringstream contentLength; //++
+    contentLength << body.size();
     env.push_back("REQUEST_METHOD=" + method);
     env.push_back("QUERY_STRING=" + queryString);
     env.push_back("SCRIPT_FILENAME=" + scriptPath);
     env.push_back("SCRIPT_NAME=" + scriptPath);
     env.push_back("CONTENT_TYPE=" + contentType);
-    env.push_back("CONTENT_LENGTH=" + std::to_string(body.size()));
+    env.push_back("CONTENT_LENGTH=" + contentLength.str());
     env.push_back("GATEWAY_INTERFACE=CGI/1.1");
     env.push_back("SERVER_PROTOCOL=HTTP/1.1");
     env.push_back("REDIRECT_STATUS=200");
