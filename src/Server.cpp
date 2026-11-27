@@ -6,7 +6,7 @@
 /*   By: marvin <marvin@student.42.fr>              +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/28 09:39:24 by imatouil          #+#    #+#             */
-/*   Updated: 2026/11/08 16:24:28 by marvin           ###   ########.fr       */
+/*   Updated: 2026/11/27 20:27:56 by marvin           ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -69,6 +69,7 @@ bool	Server::init()
 			return false;
 		}
 		_listeners.push_back(listener);
+		_listenerConfig[listener] = &_configs[i];
 		addPollFd(listener, POLLIN);
 		std::cout << "Listening on " << _configs[i]._host << ":" << _configs[i]._port << std::endl;
 	}

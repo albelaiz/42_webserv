@@ -1,56 +1,340 @@
 #include "../includes/Response.hpp"
 #include <fstream>
 #include <sstream>
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* ------------------------- OCF ------------------------- */
 
 Response::Response() : _statusCode(200), _statusMessage("OK"), _contentType("text/html") {}
+
+Response::Response(const Response& other)
+    : _statusCode(other._statusCode),
+      _statusMessage(other._statusMessage),
+      _body(other._body),
+      _contentType(other._contentType),
+      _extraHeaders(other._extraHeaders) {}
+
+Response& Response::operator=(const Response& other) {
+    if (this != &other) {
+        _statusCode = other._statusCode;
+        _statusMessage = other._statusMessage;
+        _body = other._body;
+        _contentType = other._contentType;
+        _extraHeaders = other._extraHeaders;
+    }
+    return *this;
+}
+
 Response::~Response() {}
 
-std::string Response::intToString(int n) const {
+/* ------------------------ helpers ------------------------ */
+
+std::string Response::intToString(unsigned long n) {
     std::stringstream ss;
     ss << n;
     return ss.str();
 }
 
-std::string Response::readFile(const std::string& path) {
-    std::ifstream file(path.c_str(), std::ios::binary);
-    if (!file.is_open()) {
-        _statusCode = 404;
-        _statusMessage = "Not Found";
-        return "<html><body><h1>404 Not Found</h1></body></html>";
+std::string Response::statusText(int code) {
+    switch (code) {
+        case 200: return "OK";
+        case 201: return "Created";
+        case 204: return "No Content";
+        case 301: return "Moved Permanently";
+        case 400: return "Bad Request";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 413: return "Payload Too Large";
+        case 500: return "Internal Server Error";
+        default:  return "Unknown";
     }
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
 }
 
-void Response::build(const Request& req, const ServerConfig* config) {
-    std::string uri = req.getUri();
-    std::string root = "./www";
+std::string Response::getMimeType(const std::string& path) {
+    size_t dot = path.rfind('.');
+    if (dot == std::string::npos)
+        return "application/octet-stream";
+    std::string ext = path.substr(dot + 1);
+    for (size_t i = 0; i < ext.size(); i++)
+        ext[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(ext[i])));
 
-    // Match against config locations if available
-    if (config) {
-        for (size_t i = 0; i < config->_locatios.size(); i++) {
-            if (uri.find(config->_locatios[i]._path) == 0) {
-                root = config->_locatios[i]._root;
-                break;
-            }
+    if (ext == "html" || ext == "htm") return "text/html";
+    if (ext == "css")  return "text/css";
+    if (ext == "js")   return "application/javascript";
+    if (ext == "json") return "application/json";
+    if (ext == "txt")  return "text/plain";
+    if (ext == "xml")  return "application/xml";
+    if (ext == "png")  return "image/png";
+    if (ext == "jpg" || ext == "jpeg") return "image/jpeg";
+    if (ext == "gif")  return "image/gif";
+    if (ext == "ico")  return "image/x-icon";
+    if (ext == "svg")  return "image/svg+xml";
+    if (ext == "pdf")  return "application/pdf";
+    return "application/octet-stream";
+}
+
+// read a whole file (binary). false if it cannot be opened.
+bool Response::readFile(const std::string& path, std::string& out) {
+    std::ifstream file(path.c_str(), std::ios::binary);
+    if (!file.is_open())
+        return false;
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    out = buffer.str();
+    return true;
+}
+
+// longest matching location (so "/upload" beats "/")
+const LocationConfig* Response::findLocation(const ServerConfig& cfg, const std::string& path) {
+    const LocationConfig* best = NULL;
+    size_t bestLen = 0;
+    for (size_t i = 0; i < cfg._locatios.size(); i++) {
+        const std::string& lp = cfg._locatios[i]._path;
+        bool match = false;
+        if (lp == "/")
+            match = true;
+        else if (path.compare(0, lp.size(), lp) == 0) {
+            // must stop on a '/' boundary: "/up" must not match "/upload"
+            if (path.size() == lp.size() || lp[lp.size() - 1] == '/' || path[lp.size()] == '/')
+                match = true;
+        }
+        if (match && (best == NULL || lp.size() > bestLen)) {
+            best = &cfg._locatios[i];
+            bestLen = lp.size();
         }
     }
+    return best;
+}
 
-    if (uri == "/")
-        uri = "/index.html";
+bool Response::isMethodAllowed(const LocationConfig& loc, const std::string& method) {
+    return std::find(loc._allowedMethods.begin(), loc._allowedMethods.end(), method)
+           != loc._allowedMethods.end();
+}
 
-    std::string filePath = root + (uri[0] == '/' ? uri : "/" + uri);
-    _body = readFile(filePath);
+void Response::setStatus(int code) {
+    _statusCode = code;
+    _statusMessage = statusText(code);
+}
+
+// error page from config (error_page 404 /errors/404.html) or a built-in one
+void Response::setError(int code, const ServerConfig& cfg, const std::string& root) {
+    setStatus(code);
+    _contentType = "text/html";
+    std::map<int, std::string>::const_iterator it = cfg._errorPages.find(code);
+    if (it != cfg._errorPages.end() && !it->second.empty()) {
+        std::string full = root;
+        if (it->second[0] != '/')
+            full += "/";
+        full += it->second;
+        if (readFile(full, _body))
+            return;
+    }
+    _body = "<html><body><h1>" + intToString(code) + " " + _statusMessage + "</h1></body></html>";
+}
+
+void Response::setRedirect(const std::string& url) {
+    setStatus(301);
+    _contentType = "text/html";
+    _extraHeaders += "Location: " + url + "\r\n";
+    _body = "<html><body><h1>301 Moved Permanently</h1></body></html>";
+}
+
+/* ------------------------- GET ------------------------- */
+
+void Response::serveFile(const std::string& fsPath, const LocationConfig& loc, const ServerConfig& cfg) {
+    if (access(fsPath.c_str(), R_OK) != 0 || !readFile(fsPath, _body)) {
+        setError(403, cfg, loc._root);
+        return;
+    }
+    setStatus(200);
+    _contentType = getMimeType(fsPath);
+}
+
+void Response::buildAutoindex(const std::string& fsPath, const std::string& path,
+                              const LocationConfig& loc, const ServerConfig& cfg) {
+    DIR* dir = opendir(fsPath.c_str());
+    if (!dir) {
+        setError(403, cfg, loc._root);
+        return;
+    }
+    std::string html = "<html><body><h1>Index of " + path + "</h1><ul>";
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL) {
+        std::string name = entry->d_name;
+        if (name == ".")
+            continue;
+        html += "<li><a href=\"" + path + name + "\">" + name + "</a></li>";
+    }
+    closedir(dir);
+    html += "</ul></body></html>";
+    setStatus(200);
+    _contentType = "text/html";
+    _body = html;
+}
+
+void Response::handleGet(const std::string& fsPath, const std::string& path,
+                         const LocationConfig& loc, const ServerConfig& cfg) {
+    struct stat st;
+    if (stat(fsPath.c_str(), &st) != 0) {
+        setError(404, cfg, loc._root);
+        return;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (path[path.size() - 1] != '/') {          // /static -> /static/
+            setRedirect(path + "/");
+            return;
+        }
+        if (!loc._index.empty()) {
+            std::string idx = fsPath + loc._index;
+            struct stat st2;
+            if (stat(idx.c_str(), &st2) == 0 && S_ISREG(st2.st_mode)) {
+                serveFile(idx, loc, cfg);
+                return;
+            }
+        }
+        if (loc._autoindex)
+            buildAutoindex(fsPath, path, loc, cfg);
+        else
+            setError(403, cfg, loc._root);
+        return;
+    }
+    if (S_ISREG(st.st_mode))
+        serveFile(fsPath, loc, cfg);
+    else
+        setError(404, cfg, loc._root);
+}
+
+/* ------------------------- POST ------------------------ */
+
+void Response::handlePost(const Request& req, const std::string& path,
+                          const LocationConfig& loc, const ServerConfig& cfg) {
+    if (loc._uploadStor.empty()) {                   // no upload_store: just acknowledge
+        setStatus(200);
+        _contentType = "text/html";
+        _body = "<html><body><h1>POST received</h1><p>"
+                + intToString(req.getBody().size()) + " bytes</p></body></html>";
+        return;
+    }
+
+    std::string name = path.substr(path.rfind('/') + 1);
+    if (name.empty() || path == loc._path) {         // POST /upload -> generate a name
+        static unsigned long counter = 0;
+        counter++;
+        name = "upload_" + intToString(static_cast<unsigned long>(std::time(NULL)))
+               + "_" + intToString(counter);
+    }
+
+    std::string target = loc._uploadStor + "/" + name;
+    std::ofstream out(target.c_str(), std::ios::binary);
+    if (!out.is_open()) {
+        setError(500, cfg, loc._root);
+        return;
+    }
+    out.write(req.getBody().data(), req.getBody().size());
+    out.close();
+
+    setStatus(201);
+    _contentType = "text/html";
+    _body = "<html><body><h1>201 Created</h1><p>" + name + "</p></body></html>";
+}
+
+/* ------------------------ DELETE ----------------------- */
+
+void Response::handleDelete(const std::string& fsPath, const LocationConfig& loc, const ServerConfig& cfg) {
+    struct stat st;
+    if (stat(fsPath.c_str(), &st) != 0) {
+        setError(404, cfg, loc._root);
+        return;
+    }
+    if (S_ISDIR(st.st_mode) || std::remove(fsPath.c_str()) != 0) {
+        setError(403, cfg, loc._root);
+        return;
+    }
+    setStatus(204);
+    _body = "";
+}
+
+/* ------------------------- build ----------------------- */
+
+void Response::build(const Request& req, const ServerConfig* config) {
+    if (!config) {                                   // should not happen after the init() fix
+        setStatus(500);
+        _body = "<html><body><h1>500 Internal Server Error</h1></body></html>";
+        return;
+    }
+
+    const std::string& path = req.getPath();
+
+    // 1. which location?
+    const LocationConfig* loc = findLocation(*config, path);
+    if (!loc) {
+        setError(404, *config, "./www");
+        return;
+    }
+    const std::string& root = loc->_root;
+
+    // 2. redirect (return ...;)
+    if (!loc->_redirect.empty()) {
+        setRedirect(loc->_redirect);
+        return;
+    }
+
+    // 3. path traversal
+    if (path.find("..") != std::string::npos) {
+        setError(403, *config, root);
+        return;
+    }
+
+    // 4. method allowed in this location?
+    if (!isMethodAllowed(*loc, req.getMethod())) {
+        setError(405, *config, root);
+        std::string allow;
+        for (size_t i = 0; i < loc->_allowedMethods.size(); i++) {
+            if (i > 0)
+                allow += ", ";
+            allow += loc->_allowedMethods[i];
+        }
+        _extraHeaders += "Allow: " + allow + "\r\n";
+        return;
+    }
+
+    // 5. body too big?
+    unsigned long declared = std::strtoul(req.getHeader("content-length").c_str(), NULL, 10);
+    if (declared > config->_clientMaxBodySize || req.getBody().size() > config->_clientMaxBodySize) {
+        setError(413, *config, root);
+        return;
+    }
+
+    std::string fsPath = root + path;
+
+    // 6. (CGI hook goes HERE, Yahya: if path ends with an extension in loc->_cgi -> run CGI and return)
+
+    // 7. dispatch by method
+    if (req.getMethod() == "GET")
+        handleGet(fsPath, path, *loc, *config);
+    else if (req.getMethod() == "POST")
+        handlePost(req, path, *loc, *config);
+    else if (req.getMethod() == "DELETE")
+        handleDelete(fsPath, *loc, *config);
+    else
+        setError(405, *config, root);
 }
 
 std::string Response::serialize() const {
-    std::stringstream ss;
-    ss << "HTTP/1.1 " << _statusCode << " " << _statusMessage << "\r\n";
-    ss << "Content-Type: " << _contentType << "\r\n";
-    ss << "Content-Length: " << intToString(_body.size()) << "\r\n";
-    ss << "Connection: close\r\n";
-    ss << "\r\n";
-    ss << _body;
-    return ss.str();
+    std::string r = "HTTP/1.1 " + intToString(_statusCode) + " " + _statusMessage + "\r\n";
+    r += "Content-Type: " + _contentType + "\r\n";
+    r += "Content-Length: " + intToString(_body.size()) + "\r\n";
+    r += _extraHeaders;
+    r += "Connection: close\r\n";
+    r += "\r\n";
+    r += _body;
+    return r;
 }

@@ -11,15 +11,34 @@ private:
     std::string _statusMessage;
     std::string _body;
     std::string _contentType;
+    std::string _extraHeaders;   // e.g. "Location: /x\r\n", "Allow: GET\r\n"
 
-    std::string readFile(const std::string& path);
-    std::string intToString(int n) const;
+    static std::string  intToString(unsigned long n);
+    static std::string  statusText(int code);
+    static std::string  getMimeType(const std::string& path);
+    static bool         readFile(const std::string& path, std::string& out);
+    static const LocationConfig* findLocation(const ServerConfig& cfg, const std::string& path);
+    static bool         isMethodAllowed(const LocationConfig& loc, const std::string& method);
+
+    void setStatus(int code);
+    void setError(int code, const ServerConfig& cfg, const std::string& root);
+    void setRedirect(const std::string& url);
+    void serveFile(const std::string& fsPath, const LocationConfig& loc, const ServerConfig& cfg);
+    void buildAutoindex(const std::string& fsPath, const std::string& path,
+                        const LocationConfig& loc, const ServerConfig& cfg);
+    void handleGet(const std::string& fsPath, const std::string& path,
+                   const LocationConfig& loc, const ServerConfig& cfg);
+    void handlePost(const Request& req, const std::string& path,
+                    const LocationConfig& loc, const ServerConfig& cfg);
+    void handleDelete(const std::string& fsPath, const LocationConfig& loc, const ServerConfig& cfg);
 
 public:
     Response();
+    Response(const Response& other);
+    Response& operator=(const Response& other);
     ~Response();
 
-    void build(const Request& req, const ServerConfig* config);
+    void        build(const Request& req, const ServerConfig* config);
     std::string serialize() const;
 };
 

@@ -3,14 +3,16 @@
 /*                                                        :::      ::::::::   */
 /*   Client.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 22:33:33 by imatouil          #+#    #+#             */
-/*   Updated: 2026/10/20 11:26:10 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/11/27 20:36:35 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "../includes/Client.hpp"
+#include <cctype>
+#include <cstdlib>
 
 Client::Client() 
 	: _fd(-1), _in(""), _out(""), _sent(0), _defaultConfig(NULL) {}
@@ -79,9 +81,33 @@ bool	Client::writeToSocket()
 	return (true);
 }
 
+static std::string lowerStr(const std::string& s)
+{
+	std::string r = s;
+	for (size_t i = 0; i < r.size(); i++)
+		r[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[i])));
+	return (r);
+}
+
 bool	Client::isRequestComplet() const
 {
-	return (_in.find("\r\n\r\n") != std::string::npos);
+	size_t headerEnd = _in.find("\r\n\r\n");
+	if (headerEnd == std::string::npos)
+		return (false);
+	size_t bodyStart = headerEnd + 4;
+	std::string headers = lowerStr(_in.substr(0, headerEnd));
+
+	if (headers.find("\r\ntransfer-encoding:") != std::string::npos
+		&& headers.find("chunked") != std::string::npos)
+		return (_in.find("0\r\n\r\n", bodyStart) != std::string::npos);
+
+	size_t pos = headers.find("\r\ncontent-length:");
+	if (pos == std::string::npos)
+		return (true);
+	unsigned long len = std::strtoul(headers.c_str() + pos + 17, NULL, 10);
+	if (_defaultConfig && len > _defaultConfig->_clientMaxBodySize)
+		return (true);
+	return (_in.size() >= bodyStart + len);
 }
 
 bool	Client::isResponseSent() const
