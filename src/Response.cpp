@@ -279,6 +279,122 @@ void Response::handleDelete(const std::string& fsPath, const LocationConfig& loc
     _body = "";
 }
 
+
+
+int Response::prepareCGIConfig(
+    const Request& req,
+    const ServerConfig* config,
+    CGI::Config& cgiConfig,
+    const std::string& remoteAddr,
+    const std::string& remotePort)
+{
+    if (!config) {
+        setStatus(500);
+        _body = "Internal Server Error";
+        return -1;
+    }
+
+    const std::string& path = req.getPath();
+    const LocationConfig* loc = findLocation(*config, path);
+
+    if (!loc)
+        return 0;
+
+    if (!loc->_redirect.empty())
+        return 0;
+
+    if (path.find("..") != std::string::npos) {
+        setError(403, *config, loc->_root);
+        return -1;
+    }
+
+    if (!isMethodAllowed(*loc, req.getMethod())) {
+        setError(405, *config, loc->_root);
+        return -1;
+    }
+
+    unsigned long declared = std::strtoul(
+        req.getHeader("content-length").c_str(), NULL, 10);
+
+    size_t maxBody = config->_clientMaxBodySize;
+
+    if (loc->_hasClientMaxBodySize)
+        maxBody = loc->_clientMaxBodySize;
+
+    if (declared > maxBody || req.getBody().size() > maxBody) {
+        setError(413, *config, loc->_root);
+        return -1;
+    }
+
+    std::string fsPath = loc->_root
+        + path.substr(loc->_path.size());
+
+    if (fsPath.empty())
+        fsPath = loc->_root;
+
+    size_t dot = fsPath.rfind('.');
+    if (dot == std::string::npos)
+        return 0;
+
+    std::string extension = fsPath.substr(dot);
+
+    std::map<std::string, std::string>::const_iterator it =
+        loc->_cgi.find(extension);
+
+    if (it == loc->_cgi.end())
+        return 0;
+
+    struct stat st;
+    if (stat(fsPath.c_str(), &st) != 0) {
+        setError(404, *config, loc->_root);
+        return -1;
+    }
+
+    if (!S_ISREG(st.st_mode) || access(fsPath.c_str(), R_OK) != 0) {
+        setError(403, *config, loc->_root);
+        return -1;
+    }
+
+    if (access(it->second.c_str(), X_OK) != 0) {
+        setStatus(500);
+        _body = "CGI interpreter is not executable";
+        return -1;
+    }
+
+    cgiConfig.scriptPath = fsPath;
+    cgiConfig.interpreter = it->second;
+    cgiConfig.method = req.getMethod();
+    cgiConfig.body = req.getBody();
+    cgiConfig.contentType = req.getHeader("content-type");
+    cgiConfig.remoteAddr = remoteAddr;
+    cgiConfig.remotePort = remotePort;
+    cgiConfig.serverPort = intToString(config->_port);
+    cgiConfig.serverSoftware = "Webserv";
+    cgiConfig.documentRoot = loc->_root;
+    cgiConfig.requestUri = path;
+    cgiConfig.pathInfo = "";
+    cgiConfig.pathTranslated = "";
+
+    // Host header
+    cgiConfig.serverName = req.getHeader("host");
+
+    // Query string is extracted from the request URI.
+    std::string uri = req.getUri();
+    size_t queryPos = uri.find('?');
+
+    if (queryPos != std::string::npos)
+        cgiConfig.queryString = uri.substr(queryPos + 1);
+    else
+        cgiConfig.queryString.clear();
+
+    cgiConfig.httpHeaders = req.getHeaders();
+
+    return 1;
+}
+
+
+
+
 /* ------------------------- build ----------------------- */
 
 void Response::build(const Request& req, const ServerConfig* config) {

@@ -164,6 +164,12 @@ const std::string& Request::getUri() const { return _uri; }
 const std::string& Request::getPath() const { return _path; }
 const std::string& Request::getQuery() const { return _query; }
 const std::string& Request::getBody() const { return _body; }
+
+const std::map<std::string, std::string>& Request::getHeaders() const
+{
+    return _headers;
+}
+
 bool Request::isComplete() const { return _isComplete; }
 
 std::string Request::getHeader(const std::string& key) const {

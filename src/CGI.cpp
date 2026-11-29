@@ -1,3 +1,4 @@
+
 /* ************************************************************************** */
 /*                                                                            */
 /*                                                        :::      ::::::::   */
@@ -6,14 +7,13 @@
 /*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/27 21:04:43 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/11/27 21:04:55 by yaamaich         ###   ########.fr       */
+/*   Updated: 2026/11/29 22:55:24 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "../includes/CGI.hpp"
 #include <unistd.h>
 #include <sys/wait.h>
-#include <poll.h>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -21,18 +21,21 @@
 #include <signal.h>
 #include <sstream>
 #include <vector>
+#include <cerrno>
+#include <poll.h>
 
 namespace
 {
-    // Max CGI output we accept (32 MB) to avoid unbounded memory growth
     const size_t MAX_OUTPUT_SIZE = 32 * 1024 * 1024;
 
     std::string toLower(const std::string& s)
     {
         std::string r(s);
         for (size_t i = 0; i < r.size(); ++i)
+        {
             if (r[i] >= 'A' && r[i] <= 'Z')
                 r[i] = r[i] - 'A' + 'a';
+        }
         return r;
     }
 
@@ -41,6 +44,7 @@ namespace
         size_t b = s.find_first_not_of(" \t\r\n");
         if (b == std::string::npos)
             return "";
+
         size_t e = s.find_last_not_of(" \t\r\n");
         return s.substr(b, e - b + 1);
     }
@@ -82,30 +86,55 @@ namespace
         r.error = true;
         r.errorMsg = msg;
         r.statusCode = code;
+
+        std::string body =
+            "<html><body><h1>" + CGI::intToString(code) +
+            " " + reasonPhrase(code) + "</h1></body></html>";
+
+        r.body = body;
+
+        std::ostringstream h;
+        h << "HTTP/1.1 " << code << " " << reasonPhrase(code) << "\r\n";
+        h << "Content-Type: text/html\r\n";
+        h << "Content-Length: " << body.size() << "\r\n";
+        h << "Connection: close\r\n\r\n";
+
+        r.headers = h.str();
     }
 
     void setCloexec(int fd)
     {
         if (fd < 0)
             return;
+
         int flags = fcntl(fd, F_GETFD);
-        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+        if (flags >= 0)
+            fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
     }
 
     void setNonBlock(int fd)
     {
         if (fd < 0)
             return;
+
         int flags = fcntl(fd, F_GETFL);
-        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        if (flags >= 0)
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     }
 }
 
 CGI::CGI()
-    : _pid(-1), _state(STATE_IDLE), _bodyWritten(0), _startTime(0), _pollEvents(0), _childExitStatus(0)
+    : _pid(-1),
+      _state(STATE_IDLE),
+      _bodyWritten(0),
+      _startTime(0),
+      _childExitStatus(0),
+      _outputEOF(false)
 {
-    _inPipe[0] = _inPipe[1] = -1;
-    _outPipe[0] = _outPipe[1] = -1;
+    _inPipe[0] = -1;
+    _inPipe[1] = -1;
+    _outPipe[0] = -1;
+    _outPipe[1] = -1;
 }
 
 CGI::~CGI()
@@ -122,46 +151,53 @@ bool CGI::start(const Config& config)
     _state = STATE_WRITING_BODY;
     _bodyWritten = 0;
     _childExitStatus = 0;
+    _outputEOF = false;
     _outputBuffer.clear();
     _startTime = time(NULL);
-    _pollEvents = POLLOUT; // Start by writing body to stdin pipe
 
-    // Writing to a pipe whose reader is gone must not kill the server
+    // Prevent SIGPIPE from terminating the server.
     signal(SIGPIPE, SIG_IGN);
 
-    // Create pipes
+    // Create pipes.
     if (pipe(_inPipe) < 0)
     {
-        _inPipe[0] = _inPipe[1] = -1;
+        _inPipe[0] = -1;
+        _inPipe[1] = -1;
         _state = STATE_ERROR;
-        return false;
-    }
-    if (pipe(_outPipe) < 0)
-    {
-        _outPipe[0] = _outPipe[1] = -1;
-        _state = STATE_ERROR;
-        closePipes();
         return false;
     }
 
-    // Close-on-exec on every pipe end, so a CGI child never inherits the
-    // pipes of another CGI (dup2 clears the flag on the new stdin/stdout).
+    if (pipe(_outPipe) < 0)
+    {
+        _outPipe[0] = -1;
+        _outPipe[1] = -1;
+        closePipes();
+        _state = STATE_ERROR;
+        return false;
+    }
+
+    // Close-on-exec on every pipe end.
     setCloexec(_inPipe[0]);
     setCloexec(_inPipe[1]);
     setCloexec(_outPipe[0]);
     setCloexec(_outPipe[1]);
 
-    // Non-blocking on the parent's ends
-    setNonBlock(_inPipe[1]);   // Writing to child stdin
-    setNonBlock(_outPipe[0]);  // Reading from child stdout
+    // Only parent-side descriptors are non-blocking.
+    setNonBlock(_inPipe[1]);
+    setNonBlock(_outPipe[0]);
 
-    // Prepare everything the child needs BEFORE fork (no allocation in child)
+    // Prepare script path.
     std::string scriptDir;
     std::string scriptFile = _config.scriptPath;
+
     size_t slash = _config.scriptPath.rfind('/');
+
     if (slash != std::string::npos)
     {
-        scriptDir = (slash == 0) ? "/" : _config.scriptPath.substr(0, slash);
+        scriptDir = (slash == 0)
+            ? "/"
+            : _config.scriptPath.substr(0, slash);
+
         scriptFile = _config.scriptPath.substr(slash + 1);
     }
 
@@ -172,223 +208,256 @@ bool CGI::start(const Config& config)
 
     char** envp = buildEnvironment(_config);
 
-    // Fork
+    // Fork.
     _pid = fork();
-    if (_pid == -1)
+
+    if (_pid < 0)
     {
         freeEnvironment(envp);
-        _state = STATE_ERROR;
         closePipes();
+        _state = STATE_ERROR;
         return false;
     }
 
     if (_pid == 0)
     {
-        // Child process
-        signal(SIGPIPE, SIG_DFL); // SIG_IGN would be inherited through exec
+        // Child process.
+        signal(SIGPIPE, SIG_DFL);
 
         if (dup2(_inPipe[0], STDIN_FILENO) < 0)
             _exit(1);
+
         if (dup2(_outPipe[1], STDOUT_FILENO) < 0)
             _exit(1);
 
-        // Close original pipe fds (they are also CLOEXEC)
         close(_inPipe[0]);
         close(_inPipe[1]);
         close(_outPipe[0]);
         close(_outPipe[1]);
 
-        // Run the script from its own directory (relative paths work)
         if (!scriptDir.empty() && chdir(scriptDir.c_str()) < 0)
             _exit(1);
 
         execve(_config.interpreter.c_str(), argv, envp);
-        // If execve returns, it failed
         _exit(1);
     }
 
-    // Parent process
+    // Parent process.
     freeEnvironment(envp);
 
-    // Close unused pipe ends (and forget them so closePipes() won't
-    // close a reused fd number later)
     close(_inPipe[0]);
     _inPipe[0] = -1;
+
     close(_outPipe[1]);
     _outPipe[1] = -1;
+
+    // No request body: immediately send EOF to CGI stdin.
+    if (_config.body.empty())
+    {
+        close(_inPipe[1]);
+        _inPipe[1] = -1;
+        _state = STATE_READING_OUTPUT;
+    }
 
     return true;
 }
 
-CGI::Result CGI::poll()
+int CGI::getInputFd() const
+{
+    if (_state == STATE_WRITING_BODY)
+        return _inPipe[1];
+
+    return -1;
+}
+
+int CGI::getOutputFd() const
+{
+    if (_state == STATE_WRITING_BODY ||
+        _state == STATE_READING_OUTPUT ||
+        _state == STATE_WAITING_CHILD)
+        return _outPipe[0];
+
+    return -1;
+}
+
+bool CGI::isRunning() const
+{
+    return (_state == STATE_WRITING_BODY ||
+            _state == STATE_READING_OUTPUT ||
+            _state == STATE_WAITING_CHILD);
+}
+
+bool CGI::isDone() const
+{
+    return (_state == STATE_DONE || _state == STATE_ERROR);
+}
+
+CGI::Result CGI::handleEvents(short inputEvents, short outputEvents)
 {
     Result result;
 
-    if (_state == STATE_DONE)
+    if (_state == STATE_DONE || _state == STATE_ERROR)
     {
-        // Already done, return cached result (should not happen if caller cleans up)
         result.ready = true;
-        result.error = true;
-        result.errorMsg = "CGI already completed";
         return result;
     }
 
-    if (_state == STATE_ERROR)
-    {
-        result.ready = true;
-        result.error = true;
-        result.errorMsg = "CGI in error state";
-        return result;
-    }
-
-    // Check timeout
-    if (time(NULL) - _startTime > CGI_TIMEOUT_SECONDS)
+    // Check timeout.
+    if (time(NULL) - _startTime >= CGI_TIMEOUT_SECONDS)
     {
         killChild();
         closePipes();
+
         _state = STATE_ERROR;
-        setFail(result, "CGI timeout", 504); // Gateway Timeout
+        setFail(result, "CGI timeout", 504);
         return result;
     }
 
-    // Phase 1: push the request body. We also read output while writing,
-    // otherwise a script that echoes a big body can deadlock us.
+    // Write request body when stdin is ready.
     if (_state == STATE_WRITING_BODY)
     {
-        if (!writeBodyNonBlocking() || !readOutputNonBlocking())
+        if (!writeBodyNonBlocking(inputEvents))
         {
-            _state = STATE_ERROR;
-            closePipes();
             killChild();
-            setFail(result, "Failed to communicate with CGI", 500);
+            closePipes();
+
+            _state = STATE_ERROR;
+            setFail(result, "Failed to write CGI input", 500);
             return result;
         }
-        if (_bodyWritten >= _config.body.size())
-        {
-            if (_inPipe[1] != -1)
-            {
-                close(_inPipe[1]); // EOF for the script's stdin
-                _inPipe[1] = -1;
-            }
+
+        if (_inPipe[1] == -1)
             _state = STATE_READING_OUTPUT;
-            _pollEvents = POLLIN;
-        }
     }
 
-    // Phase 2: collect output until the child exits
-    if (_state == STATE_READING_OUTPUT || _state == STATE_WAITING_CHILD)
+    // Read CGI output whenever stdout is ready.
+    if (!readOutputNonBlocking(outputEvents))
     {
-        if (!readOutputNonBlocking())
-        {
-            _state = STATE_ERROR;
-            closePipes();
-            killChild();
-            setFail(result, "Failed to read CGI output", 500);
-            return result;
-        }
+        killChild();
+        closePipes();
 
-        if (checkChildExit())
-        {
-            // The child may have written its last bytes after our previous
-            // read: drain once more before parsing.
-            readOutputNonBlocking();
-            Result parsed = parseCGIOutput(_outputBuffer);
-            closePipes();
-            _state = STATE_DONE;
-            return parsed;
-        }
+        _state = STATE_ERROR;
+        setFail(result, "Failed to read CGI output", 500);
+        return result;
     }
 
-    result.ready = false;
+    if (_state == STATE_READING_OUTPUT && _outputEOF)
+        _state = STATE_WAITING_CHILD;
+
+    // Check whether the child has exited.
+    bool childExited = checkChildExit();
+
+    // We need BOTH child exit and stdout EOF before parsing.
+    if (childExited && _outputEOF)
+    {
+        result = parseCGIOutput(_outputBuffer);
+        result.ready = true;
+
+        closePipes();
+        _state = STATE_DONE;
+
+        return result;
+    }
+
     return result;
 }
 
 void CGI::cleanup()
 {
-    // Both calls are safe to repeat
     killChild();
     closePipes();
+
     _state = STATE_IDLE;
     _pid = -1;
-    _pollEvents = 0;
-}
-
-int CGI::getPollFd() const
-{
-    if (_state == STATE_WRITING_BODY && _inPipe[1] != -1)
-        return _inPipe[1];
-    if (_state == STATE_READING_OUTPUT && _outPipe[0] != -1)
-        return _outPipe[0];
-    return -1;
-}
-
-short CGI::getPollEvents() const
-{
-    return _pollEvents;
-}
-
-void CGI::setPollEvents(short events)
-{
-    _pollEvents = events;
+    _bodyWritten = 0;
+    _startTime = 0;
+    _childExitStatus = 0;
+    _outputEOF = false;
+    _outputBuffer.clear();
 }
 
 char** CGI::buildEnvironment(const Config& config)
 {
     std::vector<std::string> env;
 
-    // SCRIPT_NAME must be the URI path of the script, not a filesystem path
+    // SCRIPT_NAME must be the URI path of the script.
     std::string scriptName = config.requestUri;
+
     size_t q = scriptName.find('?');
     if (q != std::string::npos)
         scriptName = scriptName.substr(0, q);
-    if (!config.pathInfo.empty() && scriptName.size() >= config.pathInfo.size()
-        && scriptName.compare(scriptName.size() - config.pathInfo.size(),
-                              config.pathInfo.size(), config.pathInfo) == 0)
-        scriptName = scriptName.substr(0, scriptName.size() - config.pathInfo.size());
+
+    if (!config.pathInfo.empty() &&
+        scriptName.size() >= config.pathInfo.size() &&
+        scriptName.compare(
+            scriptName.size() - config.pathInfo.size(),
+            config.pathInfo.size(),
+            config.pathInfo
+        ) == 0)
+    {
+        scriptName = scriptName.substr(
+            0,
+            scriptName.size() - config.pathInfo.size()
+        );
+    }
+
     if (scriptName.empty())
         scriptName = config.scriptPath;
 
-    // Required CGI/1.1 variables
+    // Required CGI/1.1 variables.
     env.push_back("REQUEST_METHOD=" + config.method);
     env.push_back("QUERY_STRING=" + config.queryString);
     env.push_back("SCRIPT_FILENAME=" + config.scriptPath);
     env.push_back("SCRIPT_NAME=" + scriptName);
     env.push_back("CONTENT_TYPE=" + config.contentType);
+
     {
         std::ostringstream cl;
         cl << config.body.size();
         env.push_back("CONTENT_LENGTH=" + cl.str());
     }
+
     env.push_back("GATEWAY_INTERFACE=CGI/1.1");
     env.push_back("SERVER_PROTOCOL=HTTP/1.1");
     env.push_back("REDIRECT_STATUS=200");
 
-    // Server identification (fixed, NOT taken from client headers)
-    env.push_back("SERVER_SOFTWARE=" + (config.serverSoftware.empty()
-        ? std::string("webserv/1.0") : config.serverSoftware));
+    // Server identification.
+    env.push_back(
+        "SERVER_SOFTWARE=" +
+        (config.serverSoftware.empty()
+            ? std::string("webserv/1.0")
+            : config.serverSoftware)
+    );
+
     env.push_back("SERVER_NAME=" + config.serverName);
     env.push_back("SERVER_PORT=" + config.serverPort);
 
-    // Client identification
+    // Client identification.
     env.push_back("REMOTE_ADDR=" + config.remoteAddr);
     env.push_back("REMOTE_PORT=" + config.remotePort);
 
-    // Request info
+    // Request information.
     env.push_back("REQUEST_URI=" + config.requestUri);
     env.push_back("DOCUMENT_ROOT=" + config.documentRoot);
 
-    // Path info (for PATH_INFO support)
     if (!config.pathInfo.empty())
         env.push_back("PATH_INFO=" + config.pathInfo);
+
     if (!config.pathTranslated.empty())
         env.push_back("PATH_TRANSLATED=" + config.pathTranslated);
 
-    // HTTP headers -> HTTP_* environment variables
-    for (std::map<std::string, std::string>::const_iterator it = config.httpHeaders.begin();
+    // HTTP headers -> HTTP_* environment variables.
+    for (std::map<std::string, std::string>::const_iterator it =
+             config.httpHeaders.begin();
          it != config.httpHeaders.end(); ++it)
     {
+        // CONTENT_TYPE and CONTENT_LENGTH have their own CGI variables.
+        if (it->first == "content-type" ||
+            it->first == "content-length")
+            continue;
+
         std::string key = "HTTP_" + it->first;
-        // Convert to uppercase, replace - with _
+
         for (size_t i = 0; i < key.size(); ++i)
         {
             if (key[i] == '-')
@@ -396,17 +465,20 @@ char** CGI::buildEnvironment(const Config& config)
             else if (key[i] >= 'a' && key[i] <= 'z')
                 key[i] = key[i] - 'a' + 'A';
         }
+
         env.push_back(key + "=" + it->second);
     }
 
-    // Allocate char** array
     char** envp = new char*[env.size() + 1];
+
     for (size_t i = 0; i < env.size(); ++i)
     {
         envp[i] = new char[env[i].size() + 1];
         std::strcpy(envp[i], env[i].c_str());
     }
+
     envp[env.size()] = NULL;
+
     return envp;
 }
 
@@ -414,108 +486,146 @@ void CGI::freeEnvironment(char** envp)
 {
     if (!envp)
         return;
+
     for (size_t i = 0; envp[i] != NULL; ++i)
         delete [] envp[i];
+
     delete [] envp;
 }
 
-std::string CGI::getEnv(const std::map<std::string, std::string>& m, const std::string& key, const std::string& def)
+std::string CGI::getEnv(
+    const std::map<std::string, std::string>& m,
+    const std::string& key,
+    const std::string& def)
 {
     std::map<std::string, std::string>::const_iterator it = m.find(key);
+
     if (it != m.end())
         return it->second;
+
     return def;
 }
 
-// Writes as much of the body as the pipe accepts right now.
-// Readiness is checked with poll() (no errno inspection). If the child closed
-// its stdin (it does not want the body), the rest of the body is abandoned
-// and we simply move on to reading its output.
-bool CGI::writeBodyNonBlocking()
+bool CGI::writeBodyNonBlocking(short revents)
 {
-    if (_config.body.empty() || _inPipe[1] == -1)
+    if (_inPipe[1] == -1)
+        return true;
+
+    if (revents & POLLNVAL)
+        return false;
+
+    // Child closed stdin or no longer wants input.
+    if (revents & (POLLERR | POLLHUP))
+    {
+        close(_inPipe[1]);
+        _inPipe[1] = -1;
+        _bodyWritten = _config.body.size();
+        return true;
+    }
+
+    if (!(revents & POLLOUT))
         return true;
 
     while (_bodyWritten < _config.body.size())
     {
-        struct pollfd pfd;
-        pfd.fd = _inPipe[1];
-        pfd.events = POLLOUT;
-        pfd.revents = 0;
+        ssize_t n = write(
+            _inPipe[1],
+            _config.body.data() + _bodyWritten,
+            _config.body.size() - _bodyWritten
+        );
 
-        int r = ::poll(&pfd, 1, 0);
-        if (r <= 0)
-            return true; // not writable right now, try on next call
-
-        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+        if (n > 0)
         {
-            // Reader is gone: stop sending the body, keep collecting output
+            _bodyWritten += static_cast<size_t>(n);
+            continue;
+        }
+
+        if (n < 0 && errno == EINTR)
+            continue;
+
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return true;
+
+        // EPIPE: the child closed its stdin.
+        if (n < 0 && errno == EPIPE)
+        {
+            close(_inPipe[1]);
+            _inPipe[1] = -1;
             _bodyWritten = _config.body.size();
             return true;
         }
 
-        if (pfd.revents & POLLOUT)
-        {
-            const char* data = _config.body.c_str() + _bodyWritten;
-            size_t remaining = _config.body.size() - _bodyWritten;
-            ssize_t n = write(_inPipe[1], data, remaining);
-            if (n > 0)
-                _bodyWritten += static_cast<size_t>(n);
-            else
-                return true; // nothing written; poll will tell us more next time
-        }
-        else
-            return true;
+        return false;
     }
+
+    // All body bytes were sent. Closing stdin sends EOF to the child.
+    close(_inPipe[1]);
+    _inPipe[1] = -1;
+
     return true;
 }
 
-// Reads everything currently available. Only called data is read when poll()
-// says the pipe is readable, so no errno checks are needed.
-bool CGI::readOutputNonBlocking()
+bool CGI::readOutputNonBlocking(short revents)
 {
-    if (_outPipe[0] == -1)
+    if (_outPipe[0] == -1 || _outputEOF)
+        return true;
+
+    if (revents & POLLNVAL)
+        return false;
+
+    if (!(revents & (POLLIN | POLLHUP | POLLERR)))
         return true;
 
     char buffer[CGI_BUFFER_SIZE];
+
     while (true)
     {
-        struct pollfd pfd;
-        pfd.fd = _outPipe[0];
-        pfd.events = POLLIN;
-        pfd.revents = 0;
+        ssize_t n = read(_outPipe[0], buffer, sizeof(buffer));
 
-        int r = ::poll(&pfd, 1, 0);
-        if (r <= 0)
-            return true; // nothing to read now
-
-        if (pfd.revents & POLLIN)
+        if (n > 0)
         {
-            ssize_t n = read(_outPipe[0], buffer, sizeof(buffer));
-            if (n > 0)
-            {
-                _outputBuffer.append(buffer, static_cast<size_t>(n));
-                if (_outputBuffer.size() > MAX_OUTPUT_SIZE)
-                    return false; // runaway script
-            }
-            else
-                return true; // EOF (or nothing more)
+            if (_outputBuffer.size() + static_cast<size_t>(n) >
+                MAX_OUTPUT_SIZE)
+                return false;
+
+            _outputBuffer.append(buffer, static_cast<size_t>(n));
+            continue;
         }
-        else
-            return true; // POLLHUP / POLLERR without data: EOF
+
+        if (n == 0)
+        {
+            _outputEOF = true;
+            close(_outPipe[0]);
+            _outPipe[0] = -1;
+            return true;
+        }
+
+        if (errno == EINTR)
+            continue;
+
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return true;
+
+        return false;
     }
-    return true;
 }
 
 bool CGI::checkChildExit()
 {
     if (_pid <= 0)
-        return true; // already reaped: never call waitpid(-1)
+        return true;
 
     int status = 0;
-    pid_t ret = waitpid(_pid, &status, WNOHANG);
+    pid_t ret;
+
+    do
+    {
+        ret = waitpid(_pid, &status, WNOHANG);
+    }
+    while (ret < 0 && errno == EINTR);
+
     if (ret == 0)
-        return false; // still running
+        return false;
 
     if (ret == _pid)
     {
@@ -528,9 +638,9 @@ bool CGI::checkChildExit()
     }
     else
     {
-        // waitpid error: treat the child as failed
         _childExitStatus = 1;
     }
+
     _pid = -1;
     return true;
 }
@@ -540,23 +650,27 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
     Result result;
     result.ready = true;
 
-    // Check child exit status first
+    // Check child exit status first.
     if (_childExitStatus != 0)
     {
-        result.error = true;
-        result.errorMsg = "CGI script exited with status " + intToString(_childExitStatus);
-        result.statusCode = 500;
-        result.body = "<html><body><h1>500 Internal Server Error</h1><p>CGI script failed</p></body></html>";
-        result.headers = "Content-Type: text/html\r\nContent-Length: " + intToString(result.body.size()) + "\r\nConnection: close\r\n\r\n";
+        setFail(
+            result,
+            "CGI script exited with status " +
+                intToString(_childExitStatus),
+            500
+        );
         return result;
     }
 
-    // Find header/body separator: accept both \r\n\r\n and \n\n
+    // Find header/body separator.
     size_t crlf = output.find("\r\n\r\n");
     size_t lf = output.find("\n\n");
+
     size_t headerEnd = std::string::npos;
     size_t sepLen = 0;
-    if (crlf != std::string::npos && (lf == std::string::npos || crlf < lf))
+
+    if (crlf != std::string::npos &&
+        (lf == std::string::npos || crlf < lf))
     {
         headerEnd = crlf;
         sepLen = 4;
@@ -569,19 +683,17 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
 
     if (headerEnd == std::string::npos)
     {
-        // No proper CGI headers
-        result.error = true;
-        result.errorMsg = "CGI script did not output valid headers";
-        result.statusCode = 500;
-        result.body = output;
-        result.headers = "Content-Type: text/html\r\nContent-Length: " + intToString(result.body.size()) + "\r\nConnection: close\r\n\r\n";
+        setFail(
+            result,
+            "CGI script did not output valid headers",
+            500
+        );
         return result;
     }
 
     std::string headerStr = output.substr(0, headerEnd);
     result.body = output.substr(headerEnd + sepLen);
 
-    // Parse headers
     int statusCode = 200;
     std::string reason;
     bool hasStatus = false;
@@ -591,6 +703,7 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
 
     std::istringstream headerStream(headerStr);
     std::string line;
+
     while (std::getline(headerStream, line))
     {
         if (!line.empty() && line[line.size() - 1] == '\r')
@@ -600,6 +713,7 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
             continue;
 
         size_t colon = line.find(':');
+
         if (colon == std::string::npos)
             continue;
 
@@ -610,13 +724,16 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
         if (lkey == "status")
         {
             hasStatus = true;
+
             std::istringstream codeStream(value);
             int code = 0;
             codeStream >> code;
+
             if (code >= 100 && code <= 599)
                 statusCode = code;
             else
                 statusCode = 500;
+
             std::string rest;
             std::getline(codeStream, rest);
             reason = trim(rest);
@@ -625,20 +742,22 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
         {
             contentType = value;
         }
-        else if (lkey == "content-length" || lkey == "connection"
-                 || lkey == "transfer-encoding")
+        else if (lkey == "content-length" ||
+                 lkey == "connection" ||
+                 lkey == "transfer-encoding")
         {
-            // We set these ourselves
+            // These headers are generated by the server.
         }
         else
         {
             if (lkey == "location")
                 hasLocation = true;
+
             otherHeaders.push_back(key + ": " + value);
         }
     }
 
-    // A script that only sends Location is a redirect
+    // A script that only sends Location is a redirect.
     if (!hasStatus && hasLocation)
         statusCode = 302;
 
@@ -648,24 +767,47 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
     result.statusCode = statusCode;
 
     std::ostringstream h;
+
     h << "HTTP/1.1 " << statusCode << " " << reason << "\r\n";
     h << "Content-Type: " << contentType << "\r\n";
     h << "Content-Length: " << result.body.size() << "\r\n";
     h << "Connection: close\r\n";
+
     for (size_t i = 0; i < otherHeaders.size(); ++i)
         h << otherHeaders[i] << "\r\n";
+
     h << "\r\n";
 
     result.headers = h.str();
+
     return result;
 }
 
 void CGI::closePipes()
 {
-    if (_inPipe[0] != -1) { close(_inPipe[0]); _inPipe[0] = -1; }
-    if (_inPipe[1] != -1) { close(_inPipe[1]); _inPipe[1] = -1; }
-    if (_outPipe[0] != -1) { close(_outPipe[0]); _outPipe[0] = -1; }
-    if (_outPipe[1] != -1) { close(_outPipe[1]); _outPipe[1] = -1; }
+    if (_inPipe[0] != -1)
+    {
+        close(_inPipe[0]);
+        _inPipe[0] = -1;
+    }
+
+    if (_inPipe[1] != -1)
+    {
+        close(_inPipe[1]);
+        _inPipe[1] = -1;
+    }
+
+    if (_outPipe[0] != -1)
+    {
+        close(_outPipe[0]);
+        _outPipe[0] = -1;
+    }
+
+    if (_outPipe[1] != -1)
+    {
+        close(_outPipe[1]);
+        _outPipe[1] = -1;
+    }
 }
 
 void CGI::killChild()
@@ -673,10 +815,13 @@ void CGI::killChild()
     if (_pid > 0)
     {
         kill(_pid, SIGKILL);
-        // After SIGKILL the child dies immediately: a blocking wait is safe
-        // and guarantees no zombie is left behind.
+
         int status = 0;
-        waitpid(_pid, &status, 0);
+
+        while (waitpid(_pid, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+
         _pid = -1;
     }
 }
