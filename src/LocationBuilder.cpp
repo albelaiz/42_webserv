@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   LocationBuilder.cpp                                :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 15:59:38 by emad              #+#    #+#             */
-/*   Updated: 2026/10/21 21:13:50 by emad             ###   ########.fr       */
+/*   Updated: 2026/11/29 19:49:20 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -55,6 +55,12 @@ void    LocationBuilder::addMethod(const std::string& method)
     if (method != "GET" && method != "POST" && method != "DELETE")
         throw std::runtime_error("Config Error: Unsupported HTTP method: " + method);
     _config._allowedMethods.push_back(method);
+}
+
+void LocationBuilder::setMaxBodySize(size_t maxSize)
+{
+    _config._clientMaxBodySize = maxSize;
+    _config._hasClientMaxBodySize = true;
 }
 
 void    LocationBuilder::addCgi(const std::string& ext, const std::string& execPath)

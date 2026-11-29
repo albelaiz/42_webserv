@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   LocationBuilder.hpp                                :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 15:59:15 by emad              #+#    #+#             */
-/*   Updated: 2026/10/21 16:27:54 by emad             ###   ########.fr       */
+/*   Updated: 2026/11/29 19:48:45 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -31,6 +31,7 @@ class LocationBuilder
         void    setUploadStore(const std::string& store);
         void    addMethod(const std::string& method);
         void    clearMethoD();
+        void    setMaxBodySize(size_t maxSize);
         void    addCgi(const std::string& ext, const std::string& excecPath);
         LocationConfig  build() const;
   

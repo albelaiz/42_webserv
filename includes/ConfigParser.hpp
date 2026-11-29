@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   ConfigParser.hpp                                   :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 17:11:13 by emad              #+#    #+#             */
-/*   Updated: 2026/10/21 17:26:41 by emad             ###   ########.fr       */
+/*   Updated: 2026/11/29 19:50:07 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -48,6 +48,7 @@ class ConfigParser
         
         void    parseServerBlock(TokenStream& tStream, ServerBuilder& sBuilder);
         void    parseLocationBlock(TokenStream& tStream, LocationBuilder& lBuilder);
+        void    handleLocationBodySize(TokenStream& tStream, LocationBuilder& lBuilder);
 
     public:
         ConfigParser();

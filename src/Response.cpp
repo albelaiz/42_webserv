@@ -183,40 +183,57 @@ void Response::buildAutoindex(const std::string& fsPath, const std::string& path
 void Response::handleGet(const std::string& fsPath, const std::string& path,
                          const LocationConfig& loc, const ServerConfig& cfg) {
     struct stat st;
+
     if (stat(fsPath.c_str(), &st) != 0) {
         setError(404, cfg, loc._root);
         return;
     }
+
     if (S_ISDIR(st.st_mode)) {
-        if (path[path.size() - 1] != '/') {          // /static -> /static/
-            setRedirect(path + "/");
-            return;
-        }
+        // Search for the configured index file first
         if (!loc._index.empty()) {
-            std::string idx = fsPath + loc._index;
+            std::string idx = fsPath;
+
+            if (!idx.empty() && idx[idx.size() - 1] != '/')
+                idx += "/";
+
+            idx += loc._index;
+
             struct stat st2;
             if (stat(idx.c_str(), &st2) == 0 && S_ISREG(st2.st_mode)) {
+                if (path.empty() || path[path.size() - 1] != '/') {
+                    setRedirect(path + "/");
+                    return;
+                }
+
                 serveFile(idx, loc, cfg);
                 return;
             }
         }
-        if (loc._autoindex)
+
+        // No index file found
+        if (loc._autoindex) {
             buildAutoindex(fsPath, path, loc, cfg);
-        else
-            setError(403, cfg, loc._root);
+            return;
+        }
+
+        setError(404, cfg, loc._root);
         return;
     }
-    if (S_ISREG(st.st_mode))
+
+    if (S_ISREG(st.st_mode)) {
         serveFile(fsPath, loc, cfg);
-    else
-        setError(404, cfg, loc._root);
+        return;
+    }
+
+    setError(404, cfg, loc._root);
 }
 
 /* ------------------------- POST ------------------------ */
 
 void Response::handlePost(const Request& req, const std::string& path,
                           const LocationConfig& loc, const ServerConfig& cfg) {
-    if (loc._uploadStor.empty()) {                   // no upload_store: just acknowledge
+    if (loc._uploadStor.empty()) {                   // no upload_path: just acknowledge
         setStatus(200);
         _contentType = "text/html";
         _body = "<html><body><h1>POST received</h1><p>"
@@ -313,7 +330,16 @@ void Response::build(const Request& req, const ServerConfig* config) {
         return;
     }
 
-    std::string fsPath = root + path;
+   std::string fsPath;
+
+    if (path.compare(0, loc->_path.size(), loc->_path) == 0) {
+        fsPath = root + path.substr(loc->_path.size());
+
+        if (fsPath.empty())
+            fsPath = root;
+    } else {
+        fsPath = root + path;
+    }
 
     // 6. (CGI hook goes HERE, Yahya: if path ends with an extension in loc->_cgi -> run CGI and return)
 

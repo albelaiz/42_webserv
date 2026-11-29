@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   ConfigData.hpp                                     :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/20 13:04:26 by imatouil          #+#    #+#             */
-/*   Updated: 2026/10/21 16:17:43 by emad             ###   ########.fr       */
+/*   Updated: 2026/11/29 19:45:31 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -28,6 +28,8 @@ struct LocationConfig
 	std::string							_redirect;
 	std::string							_uploadStor;
 	std::map<std::string, std::string>	_cgi;
+	size_t 								_clientMaxBodySize;
+	bool    							_hasClientMaxBodySize;
 	LocationConfig();
 };
 

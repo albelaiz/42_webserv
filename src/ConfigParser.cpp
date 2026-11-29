@@ -3,16 +3,20 @@
 /*                                                        :::      ::::::::   */
 /*   ConfigParser.cpp                                   :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 17:10:53 by emad              #+#    #+#             */
-/*   Updated: 2026/10/21 19:00:13 by emad             ###   ########.fr       */
+/*   Updated: 2026/11/29 19:58:24 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "../includes/ConfigParser.hpp"
 #include <cstdlib>
 #include <stdexcept>
+#include <cctype>
+#include <climits>
+
+static size_t parseBodySize(const std::string& value);
 
 ConfigParser::ConfigParser()
 {
@@ -30,10 +34,11 @@ void    ConfigParser::regesterHandlers()
     location_handlers["root"] = &ConfigParser::handleRoot;
     location_handlers["index"] = &ConfigParser::handleIndex;
     location_handlers["autoindex"] = &ConfigParser::handleAutoIndex;
-    location_handlers["allow_methods"] = &ConfigParser::handleMethods;
-    location_handlers["return"] = &ConfigParser::handleReturn;
-    location_handlers["upload_store"] = &ConfigParser::handleUploadStore;
-    location_handlers["cgi"] = &ConfigParser::handleCgi;
+    location_handlers["allowed_methods"] = &ConfigParser::handleMethods;
+    location_handlers["redirect"] = &ConfigParser::handleReturn;
+    location_handlers["upload_path"] = &ConfigParser::handleUploadStore;
+    location_handlers["cgi_extension"] = &ConfigParser::handleCgi;
+    location_handlers["client_max_body_size"] = &ConfigParser::handleLocationBodySize;
 }
 
 void    ConfigParser::handleListen(TokenStream& tStream, ServerBuilder& sBuilder)
@@ -60,8 +65,13 @@ void    ConfigParser::handleServerName(TokenStream& tStream, ServerBuilder& sBui
     tStream.expect(";");
 }
 
-void ConfigParser::handleBodySize(TokenStream &tStream, ServerBuilder &sBuilder) {
-    sBuilder.setMaxBodySize(static_cast<size_t>(std::atol(tStream.next().c_str())));
+void ConfigParser::handleBodySize(
+    TokenStream& tStream,
+    ServerBuilder& sBuilder)
+{
+    size_t size = parseBodySize(tStream.next());
+
+    sBuilder.setMaxBodySize(size);
     tStream.expect(";");
 }
 
@@ -107,9 +117,19 @@ void    ConfigParser::handleMethods(TokenStream& tStream, LocationBuilder& lBuil
     tStream.expect(";");
 }
 
-void    ConfigParser::handleReturn(TokenStream& tStream, LocationBuilder& lBuilder)
+void ConfigParser::handleReturn(
+    TokenStream& tStream,
+    LocationBuilder& lBuilder)
 {
-    lBuilder.setRedirect(tStream.next());
+    std::string code = tStream.next();
+    std::string path = tStream.next();
+
+    if (code != "301" && code != "302" &&
+        code != "303" && code != "307" &&
+        code != "308")
+        throw std::runtime_error("Config Error: Invalid redirect status");
+
+    lBuilder.setRedirect(code + " " + path);
     tStream.expect(";");
 }
 
@@ -124,6 +144,18 @@ void    ConfigParser::handleCgi(TokenStream& tStream, LocationBuilder& lBuilder)
     std::string ext = tStream.next();
     std::string exec = tStream.next();
     lBuilder.addCgi(ext, exec);
+    tStream.expect(";");
+}
+
+void ConfigParser::handleLocationBodySize(
+    TokenStream& tStream,
+    LocationBuilder& lBuilder)
+{
+    size_t size = static_cast<size_t>(
+        std::atol(tStream.next().c_str())
+    );
+
+    lBuilder.setMaxBodySize(size);
     tStream.expect(";");
 }
 
@@ -172,4 +204,37 @@ std::vector<ServerConfig>   ConfigParser::parse(const std::string& filePath)
     if (servers.empty())
         throw std::runtime_error("Config Error: No server blocks found in configuration file");
     return (servers);
+}
+
+static size_t parseBodySize(const std::string& value)
+{
+    if (value.empty())
+        throw std::runtime_error("Config Error: Empty body size");
+
+    char* end;
+    unsigned long size = std::strtoul(value.c_str(), &end, 10);
+
+    if (end == value.c_str())
+        throw std::runtime_error("Config Error: Invalid body size: " + value);
+
+    unsigned long multiplier = 1;
+
+    if (*end != '\0')
+    {
+        char suffix = static_cast<char>(std::toupper(*end));
+
+        if (suffix == 'K')
+            multiplier = 1024UL;
+        else if (suffix == 'M')
+            multiplier = 1024UL * 1024UL;
+        else
+            throw std::runtime_error("Config Error: Invalid body size: " + value);
+
+        ++end;
+    }
+
+    if (*end != '\0' || size > ULONG_MAX / multiplier)
+        throw std::runtime_error("Config Error: Invalid body size: " + value);
+
+    return static_cast<size_t>(size * multiplier);
 }
