@@ -6,7 +6,14 @@ NAME = webserv
 CXX = c++
 CXXFLAGS = -Wall -Werror -Wextra -std=c++98
 SRCS =	src/Client.cpp\
-		src/CGI.cpp\
+		src/cgi/CGI.cpp\
+		src/cgi/CGIStart.cpp\
+		src/cgi/CGIEvents.cpp\
+		src/cgi/CGIEnv.cpp\
+		src/cgi/CGIIO.cpp\
+		src/cgi/CGIParse.cpp\
+		src/cgi/CGIProcess.cpp\
+		src/cgi/CGIUtils.cpp\
 		src/Request.cpp\
 		src/Response.cpp\
 		src/Server.cpp\
