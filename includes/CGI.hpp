@@ -15,24 +15,24 @@
 #define CGI_HPP
 
 #include <string>
-#include <ctime>
-#include <sys/types.h>
 #include <map>
 #include <vector>
+#include <ctime>
+#include <sys/types.h>
 
+// One CGI execution. The Server polls getInputFd()/getOutputFd() and calls
+// handleEvents() after every poll() until the returned Result is ready.
 class CGI
 {
 public:
     struct Result
     {
-        bool ready;
-        int statusCode;
+        bool        ready;      // true when headers/body can be sent
+        int         statusCode;
         std::string headers;
         std::string body;
-        bool error;
-        std::string errorMsg;
 
-        Result() : ready(false), statusCode(0), error(false) {}
+        Result() : ready(false), statusCode(0) {}
     };
 
     struct Config
@@ -53,69 +53,51 @@ public:
         std::string pathInfo;
         std::string pathTranslated;
         std::map<std::string, std::string> httpHeaders;
-
-        Config() {}
     };
 
-    static const int CGI_TIMEOUT_SECONDS = 30;
-    static const int CGI_BUFFER_SIZE = 8192;
+    static const int    CGI_TIMEOUT_SECONDS = 30;
+    static const int    CGI_BUFFER_SIZE = 65536;                   // one pipe buffer
+    static const size_t CGI_MAX_OUTPUT_SIZE = 512UL * 1024 * 1024; // 512 MB
+
+    CGI();
+    ~CGI();                              // kills the child, closes the pipes
+
+    bool   start(Config& config);        // takes config.body (no copy)
+    int    getInputFd() const;           // child's stdin  (-1 when closed)
+    int    getOutputFd() const;          // child's stdout (-1 when closed)
+    Result handleEvents(short inEvents, short outEvents);
 
     static std::string intToString(int n);
 
-    CGI();
-    ~CGI();
-
-    bool start(Config& config); // steals config.body (no copy)
-
-    // Descriptors watched by the main Server::run() poll()
-    int getInputFd() const;
-    int getOutputFd() const;
-
-    // Called by Server after poll() reports readiness
-    Result handleEvents(short inputEvents, short outputEvents);
-
-    bool isRunning() const;
-    bool isDone() const;
-
-    void cleanup();
-
 private:
-    enum State
-    {
-        STATE_IDLE,
-        STATE_WRITING_BODY,
-        STATE_READING_OUTPUT,
-        STATE_WAITING_CHILD,
-        STATE_DONE,
-        STATE_ERROR
-    };
-
-    pid_t       _pid;
-    int         _inPipe[2];   // [0] = read, [1] = write (stdin of child)
-    int         _outPipe[2];  // [0] = read (stdout of child), [1] = write
-    State       _state;
+    pid_t       _pid;        // child pid, -1 once it has been waited for
+    int         _inFd;       // we write the request body here
+    int         _outFd;      // we read the CGI output here
     Config      _config;
-    std::string _outputBuffer;
-    size_t      _bodyWritten;
+    size_t      _bodySent;
+    std::string _output;
     time_t      _startTime;
-    int         _childExitStatus;
-    bool        _outputEOF;
+    bool        _exitOk;     // child exited with status 0
 
-    // Helper functions
-    static char** buildEnvironment(const Config& config);
-    static void freeEnvironment(char** envp);
-    static std::string getEnv(
-        const std::map<std::string, std::string>& m,
-        const std::string& key,
-        const std::string& def = ""
-    );
+    CGI(const CGI&);             // not copyable (owns a process and fds)
+    CGI& operator=(const CGI&);
 
-    bool writeBodyNonBlocking(short revents);
-    bool readOutputNonBlocking(short revents);
-    bool checkChildExit();
-    void parseCGIOutput(std::string& output, Result& result);
-    void closePipes();
-    void killChild();
+    // CGIEnv.cpp / CGIIO.cpp / CGIParse.cpp / CGIProcess.cpp
+    static std::vector<std::string> buildEnvironment(const Config& config);
+    void        writeBody(short revents);
+    bool        readOutput(short revents);
+    void        parseOutput(Result& result);
+    bool        childExited();
+    static void killProcessTree(pid_t pid);
+
+    // CGIUtils.cpp
+    static std::string toLower(const std::string& s);
+    static std::string trim(const std::string& s);
+    static const char* reasonPhrase(int code);
+    static void        setFail(Result& r, int code);
+    static void        setCloexec(int fd);
+    static void        setNonBlock(int fd);
+    static void        closeFd(int& fd);
 };
 
 #endif
