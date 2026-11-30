@@ -27,6 +27,7 @@
 
 #include "ConfigData.hpp"
 #include "Client.hpp"
+#include "CGI.hpp"
 
 class Server
 {
@@ -35,7 +36,9 @@ class Server
 		std::vector<int>					_listeners;
 		std::map<int, const ServerConfig*>	_listenerConfig;
 		std::vector<struct pollfd>			_fds;
+		std::vector<struct pollfd>			_pollBuf; // _fds + CGI pipes
 		std::map<int, Client>				_clients;
+		std::map<int, CGI*>					_cgis; // client fd -> running CGI
 
 		Server(const Server &);
 		Server& operator=(const Server &);
@@ -46,6 +49,8 @@ class Server
 		void	removeClient(int clienfd); // add sgs yssy
 		void	addPollFd(int fd, short events);
 		bool	isListener(int fd) const;
+		void	pollCgis();
+		void	dropCgi(int clientFd);
 	public:
 		// explicit Server(int port);
 		explicit Server(const std::vector<ServerConfig> &configs);

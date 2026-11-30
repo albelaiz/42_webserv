@@ -18,7 +18,7 @@ private:
 
     bool                parseRequestLine(const std::string& line);
     bool                parseHeaderLine(const std::string& line);
-    bool                decodeChunked(const std::string& data);
+    bool                decodeChunked(const std::string& data, size_t pos);
     static std::string  toLower(const std::string& s);
 
 public:
@@ -35,6 +35,7 @@ public:
     const std::string& getPath() const;
     const std::string& getQuery() const;
     const std::string& getBody() const;
+    void               swapBody(std::string& other); // steal the body, no copy
     std::string        getHeader(const std::string& key) const;
     const std::map<std::string, std::string>& getHeaders() const;
     bool               isComplete() const;

@@ -23,10 +23,11 @@
 #include <vector>
 #include <cerrno>
 #include <poll.h>
+#include <limits.h>
 
 namespace
 {
-    const size_t MAX_OUTPUT_SIZE = 32 * 1024 * 1024;
+    const size_t MAX_OUTPUT_SIZE = 512UL * 1024 * 1024;
 
     std::string toLower(const std::string& s)
     {
@@ -142,12 +143,17 @@ CGI::~CGI()
     cleanup();
 }
 
-bool CGI::start(const Config& config)
+bool CGI::start(Config& config)
 {
     if (_state != STATE_IDLE)
         return false;
 
-    _config = config;
+    {
+        std::string body;
+        body.swap(config.body);
+        _config = config;          // small fields only
+        _config.body.swap(body);   // body moved, not copied
+    }
     _state = STATE_WRITING_BODY;
     _bodyWritten = 0;
     _childExitStatus = 0;
@@ -185,6 +191,16 @@ bool CGI::start(const Config& config)
     // Only parent-side descriptors are non-blocking.
     setNonBlock(_inPipe[1]);
     setNonBlock(_outPipe[0]);
+
+    // The child chdir()s into the script directory before execve(), so
+    // relative paths (e.g. "./cgi_tester") must be made absolute first.
+    {
+        char resolved[PATH_MAX];
+        if (realpath(_config.interpreter.c_str(), resolved))
+            _config.interpreter = resolved;
+        if (realpath(_config.scriptPath.c_str(), resolved))
+            _config.scriptPath = resolved;
+    }
 
     // Prepare script path.
     std::string scriptDir;
@@ -350,7 +366,7 @@ CGI::Result CGI::handleEvents(short inputEvents, short outputEvents)
     // We need BOTH child exit and stdout EOF before parsing.
     if (childExited && _outputEOF)
     {
-        result = parseCGIOutput(_outputBuffer);
+        parseCGIOutput(_outputBuffer, result);
         result.ready = true;
 
         closePipes();
@@ -388,6 +404,7 @@ char** CGI::buildEnvironment(const Config& config)
         scriptName = scriptName.substr(0, q);
 
     if (!config.pathInfo.empty() &&
+        config.pathInfo != scriptName &&
         scriptName.size() >= config.pathInfo.size() &&
         scriptName.compare(
             scriptName.size() - config.pathInfo.size(),
@@ -561,6 +578,7 @@ bool CGI::writeBodyNonBlocking(short revents)
     // All body bytes were sent. Closing stdin sends EOF to the child.
     close(_inPipe[1]);
     _inPipe[1] = -1;
+    std::string().swap(_config.body);
 
     return true;
 }
@@ -645,9 +663,8 @@ bool CGI::checkChildExit()
     return true;
 }
 
-CGI::Result CGI::parseCGIOutput(const std::string& output)
+void CGI::parseCGIOutput(std::string& output, Result& result)
 {
-    Result result;
     result.ready = true;
 
     // Check child exit status first.
@@ -659,7 +676,7 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
                 intToString(_childExitStatus),
             500
         );
-        return result;
+        return;
     }
 
     // Find header/body separator.
@@ -688,11 +705,12 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
             "CGI script did not output valid headers",
             500
         );
-        return result;
+        return;
     }
 
     std::string headerStr = output.substr(0, headerEnd);
-    result.body = output.substr(headerEnd + sepLen);
+    result.body.swap(output);                 // move, don't copy
+    result.body.erase(0, headerEnd + sepLen);
 
     int statusCode = 200;
     std::string reason;
@@ -780,7 +798,7 @@ CGI::Result CGI::parseCGIOutput(const std::string& output)
 
     result.headers = h.str();
 
-    return result;
+    return;
 }
 
 void CGI::closePipes()

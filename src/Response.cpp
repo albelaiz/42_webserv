@@ -114,6 +114,13 @@ const LocationConfig* Response::findLocation(const ServerConfig& cfg, const std:
     return best;
 }
 
+size_t Response::bodyLimit(const ServerConfig& cfg, const std::string& path) {
+    const LocationConfig* loc = findLocation(cfg, path);
+    if (loc && loc->_hasClientMaxBodySize)
+        return loc->_clientMaxBodySize;
+    return cfg._clientMaxBodySize;
+}
+
 bool Response::isMethodAllowed(const LocationConfig& loc, const std::string& method) {
     return std::find(loc._allowedMethods.begin(), loc._allowedMethods.end(), method)
            != loc._allowedMethods.end();
@@ -346,11 +353,17 @@ int Response::prepareCGIConfig(
 
     struct stat st;
     if (stat(fsPath.c_str(), &st) != 0) {
-        setError(404, *config, loc->_root);
-        return -1;
-    }
-
-    if (!S_ISREG(st.st_mode) || access(fsPath.c_str(), R_OK) != 0) {
+        // A POST to a not-yet-existing script (e.g. /directory/youpla.bla) is
+        // still handed to the CGI as long as its directory exists: the
+        // interpreter (cgi_tester) works from PATH_INFO and the body.
+        struct stat dst;
+        std::string dir = fsPath.substr(0, fsPath.rfind('/'));
+        if (req.getMethod() != "POST" || dir.empty()
+            || stat(dir.c_str(), &dst) != 0 || !S_ISDIR(dst.st_mode)) {
+            setError(404, *config, loc->_root);
+            return -1;
+        }
+    } else if (!S_ISREG(st.st_mode) || access(fsPath.c_str(), R_OK) != 0) {
         setError(403, *config, loc->_root);
         return -1;
     }
@@ -364,7 +377,7 @@ int Response::prepareCGIConfig(
     cgiConfig.scriptPath = fsPath;
     cgiConfig.interpreter = it->second;
     cgiConfig.method = req.getMethod();
-    cgiConfig.body = req.getBody();
+    // body is moved in by the caller (Request::swapBody): no 100MB copy
     cgiConfig.contentType = req.getHeader("content-type");
     cgiConfig.remoteAddr = remoteAddr;
     cgiConfig.remotePort = remotePort;
@@ -372,8 +385,8 @@ int Response::prepareCGIConfig(
     cgiConfig.serverSoftware = "Webserv";
     cgiConfig.documentRoot = loc->_root;
     cgiConfig.requestUri = path;
-    cgiConfig.pathInfo = "";
-    cgiConfig.pathTranslated = "";
+    cgiConfig.pathInfo = path;      // cgi_tester requires PATH_INFO
+    cgiConfig.pathTranslated = fsPath;
 
     // Host header
     cgiConfig.serverName = req.getHeader("host");
@@ -441,7 +454,8 @@ void Response::build(const Request& req, const ServerConfig* config) {
 
     // 5. body too big?
     unsigned long declared = std::strtoul(req.getHeader("content-length").c_str(), NULL, 10);
-    if (declared > config->_clientMaxBodySize || req.getBody().size() > config->_clientMaxBodySize) {
+    size_t maxBody = bodyLimit(*config, path);
+    if (declared > maxBody || req.getBody().size() > maxBody) {
         setError(413, *config, root);
         return;
     }

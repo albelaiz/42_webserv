@@ -151,9 +151,7 @@ void ConfigParser::handleLocationBodySize(
     TokenStream& tStream,
     LocationBuilder& lBuilder)
 {
-    size_t size = static_cast<size_t>(
-        std::atol(tStream.next().c_str())
-    );
+    size_t size = parseBodySize(tStream.next());
 
     lBuilder.setMaxBodySize(size);
     tStream.expect(";");

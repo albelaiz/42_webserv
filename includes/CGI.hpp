@@ -65,7 +65,7 @@ public:
     CGI();
     ~CGI();
 
-    bool start(const Config& config);
+    bool start(Config& config); // steals config.body (no copy)
 
     // Descriptors watched by the main Server::run() poll()
     int getInputFd() const;
@@ -113,7 +113,7 @@ private:
     bool writeBodyNonBlocking(short revents);
     bool readOutputNonBlocking(short revents);
     bool checkChildExit();
-    Result parseCGIOutput(const std::string& output);
+    void parseCGIOutput(std::string& output, Result& result);
     void closePipes();
     void killChild();
 };

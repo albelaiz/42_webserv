@@ -11,6 +11,7 @@
 /* ************************************************************************** */
 
 #include "../includes/Client.hpp"
+#include "../includes/Response.hpp"
 #include <cctype>
 #include <cstdlib>
 
@@ -64,7 +65,7 @@ bool	Client::hasPendingOut() const
 
 bool	Client::readFromSocket()
 {
-	char buffer[4096];
+	char buffer[65536];
 	ssize_t	n = recv(_fd, buffer, sizeof(buffer), 0);
 	if (n <= 0)
 		return (false);
@@ -99,14 +100,31 @@ bool	Client::isRequestComplet() const
 
 	if (headers.find("\r\ntransfer-encoding:") != std::string::npos
 		&& headers.find("chunked") != std::string::npos)
-		return (_in.find("0\r\n\r\n", bodyStart) != std::string::npos);
+	{
+		// the terminating chunk is the last thing in the stream
+		return (_in.size() >= bodyStart + 5
+			&& _in.compare(_in.size() - 5, 5, "0\r\n\r\n") == 0);
+	}
 
 	size_t pos = headers.find("\r\ncontent-length:");
 	if (pos == std::string::npos)
 		return (true);
 	unsigned long len = std::strtoul(headers.c_str() + pos + 17, NULL, 10);
-	if (_defaultConfig && len > _defaultConfig->_clientMaxBodySize)
-		return (true);
+
+	// limit of the matching location (falls back to the server limit)
+	if (_defaultConfig)
+	{
+		std::string path;
+		size_t sp1 = _in.find(' ');
+		if (sp1 != std::string::npos && sp1 < headerEnd)
+		{
+			size_t sp2 = _in.find_first_of(" ?\r", sp1 + 1);
+			if (sp2 != std::string::npos)
+				path = _in.substr(sp1 + 1, sp2 - sp1 - 1);
+		}
+		if (len > Response::bodyLimit(*_defaultConfig, path))
+			return (true);	// too big: answer 413 right away
+	}
 	return (_in.size() >= bodyStart + len);
 }
 
@@ -121,7 +139,15 @@ void	Client::setResponse(const std::string& resp)
 	_sent = 0;
 }
 
+// head + body without building a third copy: the body is stolen (swapped in)
+void	Client::setResponse(const std::string& head, std::string& body)
+{
+	_out.swap(body);
+	_out.insert(0, head);
+	_sent = 0;
+}
+
 void	Client::clearIn()
 {
-	_in.clear();
+	std::string().swap(_in);	// release the memory, not just the size
 }

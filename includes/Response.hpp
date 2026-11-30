@@ -19,8 +19,6 @@ private:
     static std::string statusText(int code);
     static std::string getMimeType(const std::string& path);
     static bool readFile(const std::string& path, std::string& out);
-    static const LocationConfig* findLocation(
-        const ServerConfig& cfg, const std::string& path);
     static bool isMethodAllowed(
         const LocationConfig& loc, const std::string& method);
 
@@ -53,6 +51,11 @@ private:
                       const ServerConfig& cfg);
 
 public:
+    static const LocationConfig* findLocation(
+        const ServerConfig& cfg, const std::string& path);
+    // body limit that applies to `path` (location overrides server)
+    static size_t bodyLimit(const ServerConfig& cfg, const std::string& path);
+
     Response();
     Response(const Response& other);
     Response& operator=(const Response& other);

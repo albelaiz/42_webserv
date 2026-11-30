@@ -44,6 +44,7 @@ class Client
 		bool	isRequestComplet() const;
 		bool	isResponseSent() const;
 		void	setResponse(const std::string& resp);
+		void	setResponse(const std::string& head, std::string& body);
 		void	clearIn();
 };
 

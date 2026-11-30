@@ -87,8 +87,7 @@ bool Request::parseHeaderLine(const std::string& line) {
 }
 
 // Transfer-Encoding: chunked  ->  "5\r\nhello\r\n0\r\n\r\n"  ->  "hello"
-bool Request::decodeChunked(const std::string& data) {
-    size_t pos = 0;
+bool Request::decodeChunked(const std::string& data, size_t pos) {
     _body.clear();
     while (true) {
         size_t eol = data.find("\r\n", pos);
@@ -138,10 +137,10 @@ bool Request::parse(const std::string& rawBuffer) {
         start = lineEnd + 2;
     }
 
-    std::string body = rawBuffer.substr(headerEnd + 4);
+    size_t bodyStart = headerEnd + 4;
 
     if (toLower(getHeader("transfer-encoding")) == "chunked") {
-        if (!decodeChunked(body))
+        if (!decodeChunked(rawBuffer, bodyStart))
             return false;
     } else {
         std::string cl = getHeader("content-length");
@@ -149,8 +148,8 @@ bool Request::parse(const std::string& rawBuffer) {
             if (cl.find_first_not_of("0123456789") != std::string::npos)
                 return false;
             unsigned long len = std::strtoul(cl.c_str(), NULL, 10);
-            if (body.size() >= len)
-                _body = body.substr(0, len);
+            if (rawBuffer.size() - bodyStart >= len)
+                _body.assign(rawBuffer, bodyStart, len);
             // else: body too big / not fully read, Response will answer 413
         }
     }
@@ -164,6 +163,7 @@ const std::string& Request::getUri() const { return _uri; }
 const std::string& Request::getPath() const { return _path; }
 const std::string& Request::getQuery() const { return _query; }
 const std::string& Request::getBody() const { return _body; }
+void Request::swapBody(std::string& other) { _body.swap(other); }
 
 const std::map<std::string, std::string>& Request::getHeaders() const
 {
