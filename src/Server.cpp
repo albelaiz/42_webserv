@@ -13,15 +13,53 @@
 #include "../includes/Server.hpp"
 #include "../includes/Request.hpp"
 #include "../includes/Response.hpp"
-#include <arpa/inet.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstring>
 #include <iostream>
-#include <cerrno>
+#include <cctype>
+#include <sstream>
+#include <ctime>
 
 
 // Server::Server(int port) : _port(port), _listener(-1) {};
+
+// "a.b.c.d" -> address in network byte order (inet_addr is not allowed)
+static bool	parseIPv4(const std::string& host, unsigned long& out)
+{
+	unsigned long	parts[4];
+	size_t			pos = 0;
+	for (int k = 0; k < 4; k++)
+	{
+		if (pos >= host.size() || !std::isdigit((unsigned char)host[pos]))
+			return (false);
+		unsigned long v = 0;
+		size_t digits = 0;
+		while (pos < host.size() && std::isdigit((unsigned char)host[pos]) && digits < 4)
+		{
+			v = v * 10 + (host[pos++] - '0');
+			digits++;
+		}
+		if (v > 255)
+			return (false);
+		parts[k] = v;
+		if (k < 3 && (pos >= host.size() || host[pos++] != '.'))
+			return (false);
+	}
+	if (pos != host.size())
+		return (false);
+	out = (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
+	return (true);
+}
+
+// network-order IPv4 -> "a.b.c.d" (inet_ntoa is not allowed)
+static std::string	ipToString(unsigned long hostOrder)
+{
+	std::ostringstream ss;
+	ss << ((hostOrder >> 24) & 255) << '.' << ((hostOrder >> 16) & 255) << '.'
+		<< ((hostOrder >> 8) & 255) << '.' << (hostOrder & 255);
+	return (ss.str());
+}
 
 Server::Server(const std::vector<ServerConfig> &configs) : _configs(configs) {}
 
@@ -42,6 +80,21 @@ bool	Server::init()
 	}
 	for (size_t i = 0; i < _configs.size(); i++)
 	{
+		for (size_t j = 0; j < i; j++)
+		{
+			if (_configs[j]._host == _configs[i]._host && _configs[j]._port == _configs[i]._port)
+			{
+				std::cerr << "Error: duplicate listen " << _configs[i]._host << ":"
+					<< _configs[i]._port << std::endl;
+				return (false);
+			}
+		}
+		unsigned long ip = INADDR_ANY;
+		if (!_configs[i]._host.empty() && !parseIPv4(_configs[i]._host, ip))
+		{
+			std::cerr << "Error: invalid listen address: " << _configs[i]._host << std::endl;
+			return (false);
+		}
 		int	listener = socket(AF_INET, SOCK_STREAM, 0);
 		if (listener < 0)
 		{
@@ -57,10 +110,7 @@ bool	Server::init()
 		struct sockaddr_in addr;
 		std::memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
-		if (_configs[i]._host.empty() || _configs[i]._host == "0.0.0.0")
-			addr.sin_addr.s_addr = htonl(INADDR_ANY);
-		else
-			addr.sin_addr.s_addr = inet_addr(_configs[i]._host.c_str());
+		addr.sin_addr.s_addr = htonl(ip);
 		addr.sin_port = htons(_configs[i]._port);
 
 		if (bind(listener, (struct sockaddr*)&addr, sizeof(addr)) < 0
@@ -100,7 +150,10 @@ bool	Server::isListener(int fd) const
 
 void	Server::acceptClient(int listenerFd)
 {
-	int cfd = accept(listenerFd, NULL, NULL);
+	struct sockaddr_in	peer;
+	socklen_t			plen = sizeof(peer);
+	std::memset(&peer, 0, sizeof(peer));
+	int cfd = accept(listenerFd, (struct sockaddr*)&peer, &plen);
 	if (cfd < 0)
 		return ;
 	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0)
@@ -114,7 +167,7 @@ void	Server::acceptClient(int listenerFd)
         conf = it->second;
 
     addPollFd(cfd, POLLIN);
-    _clients[cfd] = Client(cfd, conf);
+    _clients[cfd] = Client(cfd, conf, ipToString(ntohl(peer.sin_addr.s_addr)));
     std::cout << "New client accepted on fd: " << cfd << std::endl;
 }
 
@@ -148,14 +201,29 @@ void	Server::handelRead(size_t i, bool &closeIT)
     Client &c = _clients[_fds[i].fd];
     if (!c.readFromSocket())
     {
-        closeIT = true;
+        closeIT = true;		// recv() returned 0 or -1 (also kills a running CGI)
+        return;
+    }
+    if (_cgis.count(_fds[i].fd))
+    {
+        c.clearIn();		// CGI running: we only watch for a disconnect
         return;
     }
     if (!c.isRequestComplet())
         return;
+    if (c.isTooLarge())
+    {
+        std::string page = "<html><body><h1>413 Payload Too Large</h1></body></html>";
+        c.setResponse("HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/html\r\nContent-Length: "
+            + CGI::intToString(page.size()) + "\r\nConnection: close\r\n\r\n" + page);
+        c.clearIn();
+        _fds[i].events = POLLOUT;
+        return;
+    }
 
     Request req;
-    if (!req.parse(c.getIn()))
+    // header block too big (npos = no end found within the limit) or malformed -> 400
+    if (c.getIn().find("\r\n\r\n") > Client::MAX_HEADER_SIZE || !req.parse(c.getIn()))
     {
         c.setResponse("HTTP/1.1 400 Bad Request\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Request");
         c.clearIn();
@@ -165,17 +233,7 @@ void	Server::handelRead(size_t i, bool &closeIT)
 
     Response res;
     CGI::Config cgiCfg;
-    std::string addr = "127.0.0.1";
-    std::string port = "0";
-    struct sockaddr_in peer;
-    socklen_t plen = sizeof(peer);
-    if (getpeername(_fds[i].fd, (struct sockaddr*)&peer, &plen) == 0)
-    {
-        addr = inet_ntoa(peer.sin_addr);
-        port = CGI::intToString(ntohs(peer.sin_port));
-    }
-
-    int r = res.prepareCGIConfig(req, c.getDefaultConfig(), cgiCfg, addr, port);
+    int r = res.prepareCGIConfig(req, c.getDefaultConfig(), cgiCfg, c.getRemoteAddr(), "0");
     if (r == 1)
     {
         req.swapBody(cgiCfg.body);	// steal the body, no copy
@@ -184,8 +242,7 @@ void	Server::handelRead(size_t i, bool &closeIT)
         if (cgi->start(cgiCfg))
         {
             _cgis[_fds[i].fd] = cgi;
-            c.clearIn();
-            _fds[i].events = 0;	// wait for the CGI, stop reading the client
+            _fds[i].events = POLLIN;	// wait for the CGI; POLLIN only to see a disconnect
             return;
         }
         delete cgi;
@@ -235,6 +292,26 @@ void	Server::pollCgis()
 		dropCgi(finished[k]);
 }
 
+// Close clients with no I/O for IDLE_TIMEOUT seconds. A client waiting for
+// its CGI is skipped: the CGI has its own timeout (504).
+void	Server::closeIdleClients()
+{
+	time_t now = std::time(NULL);
+	std::vector<int> idle;
+	for (std::map<int, Client>::iterator it = _clients.begin(); it != _clients.end(); ++it)
+	{
+		if (_cgis.count(it->first))
+			continue ;
+		if (now - it->second.getLastActivity() >= Client::IDLE_TIMEOUT)
+			idle.push_back(it->first);
+	}
+	for (size_t k = 0; k < idle.size(); k++)
+	{
+		std::cout << "Idle timeout on fd: " << idle[k] << std::endl;
+		removeClient(idle[k]);
+	}
+}
+
 void	Server::handelWrite(size_t i, bool &closeIt)
 {
 	Client &c = _clients[_fds[i].fd];
@@ -270,14 +347,10 @@ void	Server::run()
 				_pollBuf.push_back(p);
 			}
 		}
-		// short timeout while a CGI runs: needed for child exit + CGI timeout
-		int timeout = _cgis.empty() ? -1 : 50;
+		// never -1: the idle and CGI timeouts are checked after every poll()
+		int timeout = _cgis.empty() ? 1000 : 50;
 		if (poll(&_pollBuf[0], _pollBuf.size(), timeout) < 0)
-		{
-			if (errno == EINTR)
-				continue ;
-			break;
-		}
+			continue ;	// never stop the server on a poll() failure
 		for (size_t i = 0; i < _fds.size(); i++)
 			_fds[i].revents = _pollBuf[i].revents;
 
@@ -310,5 +383,6 @@ void	Server::run()
 		}
 		for (size_t k = 0; k < toClose.size(); k++)
 			removeClient(toClose[k]);
+		closeIdleClients();
 	}
 }

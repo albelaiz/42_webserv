@@ -25,7 +25,8 @@ private:
     void setStatus(int code);
     void setError(int code, const ServerConfig& cfg,
                   const std::string& root);
-    void setRedirect(const std::string& url);
+    void setRedirect(int code, const std::string& url);
+    void setMethodNotAllowed(const LocationConfig& loc, const ServerConfig& cfg);
 
     void serveFile(const std::string& fsPath,
                    const LocationConfig& loc,

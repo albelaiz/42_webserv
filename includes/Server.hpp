@@ -21,7 +21,6 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <arpa/inet.h>
 #include <cstring>
 #include <iostream>
 
@@ -51,6 +50,7 @@ class Server
 		bool	isListener(int fd) const;
 		void	pollCgis();
 		void	dropCgi(int clientFd);
+		void	closeIdleClients();
 	public:
 		// explicit Server(int port);
 		explicit Server(const std::vector<ServerConfig> &configs);

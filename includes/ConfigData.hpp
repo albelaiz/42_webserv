@@ -25,7 +25,8 @@ struct LocationConfig
 	std::string							_root;
 	std::string							_index;
 	bool								_autoindex;
-	std::string							_redirect;
+	std::string							_redirect;		// target URL
+	int									_redirectCode;	// 301, 302, ...
 	std::string							_uploadStor;
 	std::map<std::string, std::string>	_cgi;
 	size_t 								_clientMaxBodySize;

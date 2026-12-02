@@ -31,6 +31,7 @@
 #include "../includes/Server.hpp"
 #include "../includes/ConfigParser.hpp"
 #include <iostream>
+#include <csignal>
 
 int main(int ac, char **av)
 {
@@ -39,6 +40,7 @@ int main(int ac, char **av)
         std::cerr << "Usage: " << av[0] << " [configuration file]" << std::endl;
         return (1);
     }
+    std::signal(SIGPIPE, SIG_IGN);  // send() to a closed socket/pipe must not kill us
     std::string configPath = "configs/default.conf";
     if (ac == 2)
         configPath = av[1];

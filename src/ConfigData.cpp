@@ -18,6 +18,7 @@ LocationConfig::LocationConfig() :
                 _index("index.html"),
                 _autoindex(false),
                 _redirect(""),
+                _redirectCode(0),
                 _uploadStor(""),
                 _clientMaxBodySize(0),
                 _hasClientMaxBodySize(false)

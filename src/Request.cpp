@@ -106,8 +106,10 @@ bool Request::decodeChunked(const std::string& data, size_t pos) {
         pos = eol + 2;
         if (size == 0)
             return true;
-        if (data.size() < pos + size + 2)
-            return false;
+        if (size > data.size() || data.size() - pos < size + 2)
+            return false;                         // also stops a size_t overflow
+        if (data.compare(pos + size, 2, "\r\n") != 0)
+            return false;                         // chunk must end with CRLF
         _body.append(data, pos, size);
         pos += size + 2;
     }
@@ -177,4 +179,4 @@ std::string Request::getHeader(const std::string& key) const {
     if (it != _headers.end())
         return it->second;
     return "";
-}
+}

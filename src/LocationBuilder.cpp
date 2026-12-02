@@ -35,8 +35,9 @@ void    LocationBuilder::setAutoIndex(bool state)
     _config._autoindex = state;
 }
 
-void    LocationBuilder::setRedirect(const std::string& redirect)
+void    LocationBuilder::setRedirect(int code, const std::string& redirect)
 {
+    _config._redirectCode = code;
     _config._redirect = redirect;
 }
 

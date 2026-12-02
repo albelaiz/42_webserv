@@ -129,7 +129,7 @@ void ConfigParser::handleReturn(
         code != "308")
         throw std::runtime_error("Config Error: Invalid redirect status");
 
-    lBuilder.setRedirect(code + " " + path);
+    lBuilder.setRedirect(std::atoi(code.c_str()), path);
     tStream.expect(";");
 }
 

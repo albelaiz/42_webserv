@@ -27,7 +27,7 @@ class LocationBuilder
         void    setRoot(const std::string& root);
         void    setIndex(const std::string& index);
         void    setAutoIndex(bool state);
-        void    setRedirect(const std::string& redirect);
+        void    setRedirect(int code, const std::string& redirect);
         void    setUploadStore(const std::string& store);
         void    addMethod(const std::string& method);
         void    clearMethoD();

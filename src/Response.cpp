@@ -50,6 +50,10 @@ std::string Response::statusText(int code) {
         case 201: return "Created";
         case 204: return "No Content";
         case 301: return "Moved Permanently";
+        case 302: return "Found";
+        case 303: return "See Other";
+        case 307: return "Temporary Redirect";
+        case 308: return "Permanent Redirect";
         case 400: return "Bad Request";
         case 403: return "Forbidden";
         case 404: return "Not Found";
@@ -207,8 +211,15 @@ void Response::setError(
 
     if (it != cfg._errorPages.end() && !it->second.empty()) {
         std::string full;
+        const LocationConfig* pageLoc = NULL;
 
-        if (it->second[0] == '/') {
+        if (it->second[0] == '/')
+            pageLoc = findLocation(cfg, it->second);
+
+        if (pageLoc) {
+            full = buildFilesystemPath(pageLoc->_root, pageLoc->_path, it->second);
+        }
+        else if (it->second[0] == '/') {
             full = buildFilesystemPath(root, "/", it->second);
         }
         else {
@@ -222,6 +233,10 @@ void Response::setError(
 
         if (readFile(full, _body))
             return;
+        // fallback: the page path taken from the requested location's root
+        if (pageLoc && it->second[0] == '/' &&
+            readFile(buildFilesystemPath(root, "/", it->second), _body))
+            return;
     }
 
     _body = "<html><body><h1>" +
@@ -230,11 +245,31 @@ void Response::setError(
             "</h1></body></html>";
 }
 
-void Response::setRedirect(const std::string& url) {
-    setStatus(301);
+void Response::setRedirect(int code, const std::string& url) {
+    setStatus(code);
     _contentType = "text/html";
     _extraHeaders += "Location: " + url + "\r\n";
-    _body = "<html><body><h1>301 Moved Permanently</h1></body></html>";
+    _body = "<html><body><h1>" + intToString(code) + " " +
+            _statusMessage + "</h1></body></html>";
+}
+
+// 405 + the mandatory "Allow" header listing the location's methods.
+void Response::setMethodNotAllowed(
+    const LocationConfig& loc,
+    const ServerConfig& cfg)
+{
+    setError(405, cfg, loc._root);
+
+    std::string allow;
+
+    for (size_t i = 0; i < loc._allowedMethods.size(); i++) {
+        if (i > 0)
+            allow += ", ";
+
+        allow += loc._allowedMethods[i];
+    }
+
+    _extraHeaders += "Allow: " + allow + "\r\n";
 }
 
 /* ------------------------- GET ------------------------- */
@@ -282,9 +317,9 @@ void Response::buildAutoindex(
         if (name == "." || name == "..")
             continue;
 
-        html += "<li><a href=\"";
+        html += "<li><a href=\"" + path;
 
-        if (!path.empty() && path[path.size() - 1] != '/')
+        if (path.empty() || path[path.size() - 1] != '/')
             html += "/";
 
         html += name + "\">" + name + "</a></li>";
@@ -327,7 +362,7 @@ void Response::handleGet(
                 S_ISREG(st2.st_mode)) {
 
                 if (path.empty() || path[path.size() - 1] != '/') {
-                    setRedirect(path + "/");
+                    setRedirect(301, path + "/");
                     return;
                 }
 
@@ -341,7 +376,7 @@ void Response::handleGet(
             return;
         }
 
-        setError(404, cfg, loc._root);
+        setError(403, cfg, loc._root);    // directory, no index, no autoindex
         return;
     }
 
@@ -448,7 +483,7 @@ int Response::prepareCGIConfig(
 {
     if (!config) {
         setStatus(500);
-        _body = "Internal Server Error";
+        _body = "<html><body><h1>500 Internal Server Error</h1></body></html>";
         return -1;
     }
 
@@ -468,7 +503,7 @@ int Response::prepareCGIConfig(
     }
 
     if (!isMethodAllowed(*loc, req.getMethod())) {
-        setError(405, *config, loc->_root);
+        setMethodNotAllowed(*loc, *config);
         return -1;
     }
 
@@ -511,23 +546,8 @@ int Response::prepareCGIConfig(
     struct stat st;
 
     if (stat(fsPath.c_str(), &st) != 0) {
-        struct stat dst;
-
-        size_t slash = fsPath.rfind('/');
-
-        std::string dir;
-
-        if (slash != std::string::npos)
-            dir = fsPath.substr(0, slash);
-
-        if (req.getMethod() != "POST" ||
-            dir.empty() ||
-            stat(dir.c_str(), &dst) != 0 ||
-            !S_ISDIR(dst.st_mode)) {
-
-            setError(404, *config, loc->_root);
-            return -1;
-        }
+        setError(404, *config, loc->_root);     // script does not exist
+        return -1;
     }
     else if (!S_ISREG(st.st_mode) ||
              access(fsPath.c_str(), R_OK) != 0) {
@@ -537,8 +557,7 @@ int Response::prepareCGIConfig(
     }
 
     if (access(it->second.c_str(), X_OK) != 0) {
-        setStatus(500);
-        _body = "CGI interpreter is not executable";
+        setError(500, *config, loc->_root);
         return -1;
     }
 
@@ -596,7 +615,7 @@ void Response::build(
 
     // 2. Redirect
     if (!loc->_redirect.empty()) {
-        setRedirect(loc->_redirect);
+        setRedirect(loc->_redirectCode, loc->_redirect);
         return;
     }
 
@@ -608,18 +627,7 @@ void Response::build(
 
     // 4. Check allowed methods
     if (!isMethodAllowed(*loc, req.getMethod())) {
-        setError(405, *config, root);
-
-        std::string allow;
-
-        for (size_t i = 0; i < loc->_allowedMethods.size(); i++) {
-            if (i > 0)
-                allow += ", ";
-
-            allow += loc->_allowedMethods[i];
-        }
-
-        _extraHeaders += "Allow: " + allow + "\r\n";
+        setMethodNotAllowed(*loc, *config);
         return;
     }
 
@@ -655,7 +663,7 @@ void Response::build(
         handleDelete(fsPath, *loc, *config);
     }
     else {
-        setError(405, *config, root);
+        setMethodNotAllowed(*loc, *config);
     }
 }
 
