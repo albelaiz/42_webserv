@@ -37,6 +37,10 @@ bool CGI::start(Config& config)
                 _config.interpreter = std::string(pwd) + "/" + _config.interpreter;
             if (!_config.scriptPath.empty() && _config.scriptPath[0] != '/')
                 _config.scriptPath = std::string(pwd) + "/" + _config.scriptPath;
+            if (!_config.pathTranslated.empty() && _config.pathTranslated[0] != '/')
+                _config.pathTranslated = std::string(pwd) + "/" + _config.pathTranslated;
+            if (!_config.documentRoot.empty() && _config.documentRoot[0] != '/')
+                _config.documentRoot = std::string(pwd) + "/" + _config.documentRoot;
         }
 
         // "/dir/script.py" -> run "script.py" from inside "/dir".

@@ -31,9 +31,11 @@
 #include "../includes/Server.hpp"
 #include "../includes/ConfigParser.hpp"
 #include <iostream>
+#include <csignal>
 
 int main(int ac, char **av)
 {
+    std::signal(SIGPIPE, SIG_IGN);   // a client or CGI that leaves must never kill the server
     if (ac > 2)
     {
         std::cerr << "Usage: " << av[0] << " [configuration file]" << std::endl;

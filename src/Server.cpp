@@ -65,7 +65,8 @@ bool	Server::init()
 
 		if (bind(listener, (struct sockaddr*)&addr, sizeof(addr)) < 0
 			|| listen(listener, 128) < 0
-			|| fcntl(listener, F_SETFL, O_NONBLOCK) < 0)
+			|| fcntl(listener, F_SETFL, O_NONBLOCK) < 0
+			|| fcntl(listener, F_SETFD, FD_CLOEXEC) < 0)
 		{
 			std::cerr << "Error: bind/listen failed on port " << _configs[i]._port << std::endl;
 			close(listener);
@@ -103,7 +104,7 @@ void	Server::acceptClient(int listenerFd)
 	int cfd = accept(listenerFd, NULL, NULL);
 	if (cfd < 0)
 		return ;
-	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0)
+	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0 || fcntl(cfd, F_SETFD, FD_CLOEXEC) < 0)
 	{
 		close(cfd);
 		return;
@@ -146,6 +147,14 @@ void	Server::removeClient(int clienfd)
 void	Server::handelRead(size_t i, bool &closeIT)
 {
     Client &c = _clients[_fds[i].fd];
+	if (_cgis.count(_fds[i].fd))	// a CGI is running for this client
+	{
+		if (!c.readFromSocket())	// 0 = client closed, -1 = error
+			closeIT = true;			// -> removeClient() -> dropCgi() -> ~CGI() kills the script
+		else
+			c.clearIn();			// one request per connection: ignore extra bytes
+		return ;
+	}
     if (!c.readFromSocket())
     {
         closeIT = true;
@@ -185,7 +194,7 @@ void	Server::handelRead(size_t i, bool &closeIT)
         {
             _cgis[_fds[i].fd] = cgi;
             c.clearIn();
-            _fds[i].events = 0;	// wait for the CGI, stop reading the client
+            _fds[i].events = POLLIN;	// keep watching: recv() == 0 means the client left
             return;
         }
         delete cgi;
