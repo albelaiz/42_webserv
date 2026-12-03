@@ -6,7 +6,7 @@
 /*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 22:33:33 by imatouil          #+#    #+#             */
-/*   Updated: 2026/11/27 20:36:35 by albelaiz         ###   ########.fr       */
+/*   Updated: 2026/12/03 18:22:24 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -111,7 +111,6 @@ bool	Client::isRequestComplet() const
 		return (true);
 	unsigned long len = std::strtoul(headers.c_str() + pos + 17, NULL, 10);
 
-	// limit of the matching location (falls back to the server limit)
 	if (_defaultConfig)
 	{
 		std::string path;
@@ -123,7 +122,7 @@ bool	Client::isRequestComplet() const
 				path = _in.substr(sp1 + 1, sp2 - sp1 - 1);
 		}
 		if (len > Response::bodyLimit(*_defaultConfig, path))
-			return (true);	// too big: answer 413 right away
+			return (true);
 	}
 	return (_in.size() >= bodyStart + len);
 }
@@ -139,7 +138,6 @@ void	Client::setResponse(const std::string& resp)
 	_sent = 0;
 }
 
-// head + body without building a third copy: the body is stolen (swapped in)
 void	Client::setResponse(const std::string& head, std::string& body)
 {
 	_out.swap(body);
@@ -149,5 +147,5 @@ void	Client::setResponse(const std::string& head, std::string& body)
 
 void	Client::clearIn()
 {
-	std::string().swap(_in);	// release the memory, not just the size
+	std::string().swap(_in);
 }

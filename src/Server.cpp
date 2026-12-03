@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: marvin <marvin@student.42.fr>              +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/28 09:39:24 by imatouil          #+#    #+#             */
-/*   Updated: 2026/11/27 20:27:56 by marvin           ###   ########.fr       */
+/*   Updated: 2026/12/03 18:20:44 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -21,7 +21,6 @@
 #include <cerrno>
 
 
-// Server::Server(int port) : _port(port), _listener(-1) {};
 
 Server::Server(const std::vector<ServerConfig> &configs) : _configs(configs) {}
 
@@ -30,7 +29,7 @@ Server::~Server()
 	for (std::map<int, CGI*>::iterator it = _cgis.begin(); it != _cgis.end(); ++it)
 		delete it->second;
 	for (size_t i = 0; i < _fds.size(); i++)
-		close(_fds[i].fd); // listeners and clients
+		close(_fds[i].fd);
 }
 
 bool	Server::init()
@@ -124,7 +123,7 @@ void	Server::dropCgi(int clientFd)
 	std::map<int, CGI*>::iterator it = _cgis.find(clientFd);
 	if (it == _cgis.end())
 		return ;
-	delete it->second;	// ~CGI kills the child and closes the pipes
+	delete it->second;
 	_cgis.erase(it);
 }
 
@@ -147,12 +146,12 @@ void	Server::removeClient(int clienfd)
 void	Server::handelRead(size_t i, bool &closeIT)
 {
     Client &c = _clients[_fds[i].fd];
-	if (_cgis.count(_fds[i].fd))	// a CGI is running for this client
+	if (_cgis.count(_fds[i].fd))
 	{
-		if (!c.readFromSocket())	// 0 = client closed, -1 = error
-			closeIT = true;			// -> removeClient() -> dropCgi() -> ~CGI() kills the script
+		if (!c.readFromSocket())
+			closeIT = true;
 		else
-			c.clearIn();			// one request per connection: ignore extra bytes
+			c.clearIn();
 		return ;
 	}
     if (!c.readFromSocket())
@@ -187,14 +186,14 @@ void	Server::handelRead(size_t i, bool &closeIT)
     int r = res.prepareCGIConfig(req, c.getDefaultConfig(), cgiCfg, addr, port);
     if (r == 1)
     {
-        req.swapBody(cgiCfg.body);	// steal the body, no copy
-        c.clearIn();			// free the raw request buffer now
+        req.swapBody(cgiCfg.body);
+        c.clearIn();
         CGI* cgi = new CGI();
         if (cgi->start(cgiCfg))
         {
             _cgis[_fds[i].fd] = cgi;
             c.clearIn();
-            _fds[i].events = POLLIN;	// keep watching: recv() == 0 means the client left
+            _fds[i].events = POLLIN;
             return;
         }
         delete cgi;
@@ -211,7 +210,7 @@ void	Server::handelRead(size_t i, bool &closeIT)
     _fds[i].events = POLLOUT;
 }
 
-// Feed poll() results to every running CGI and hand finished output to its client.
+
 void	Server::pollCgis()
 {
 	std::vector<int> finished;
@@ -260,7 +259,6 @@ void	Server::run()
 {
 	while (true)
 	{
-		// poll set = listeners + clients, plus the pipes of running CGIs
 		_pollBuf = _fds;
 		for (std::map<int, CGI*>::iterator it = _cgis.begin(); it != _cgis.end(); ++it)
 		{
@@ -279,7 +277,7 @@ void	Server::run()
 				_pollBuf.push_back(p);
 			}
 		}
-		// short timeout while a CGI runs: needed for child exit + CGI timeout
+
 		int timeout = _cgis.empty() ? -1 : 50;
 		if (poll(&_pollBuf[0], _pollBuf.size(), timeout) < 0)
 		{

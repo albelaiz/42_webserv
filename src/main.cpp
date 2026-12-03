@@ -3,29 +3,12 @@
 /*                                                        :::      ::::::::   */
 /*   main.cpp                                           :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 16:22:24 by imatouil          #+#    #+#             */
-/*   Updated: 2026/10/21 21:17:29 by emad             ###   ########.fr       */
+/*   Updated: 2026/12/03 18:21:34 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
-
-// #include "../includes/Server.hpp"
-// #include <iostream>
-
-// int main()
-// {
-//     Server server(8080);
-
-//     if (!server.init())
-//     {
-//         std::cerr << "Error: cannot init server" << std::endl;
-//         return 1;
-//     }
-//     server.run();
-//     return 0;
-// }
-
 
 
 #include "../includes/Server.hpp"
@@ -35,7 +18,7 @@
 
 int main(int ac, char **av)
 {
-    std::signal(SIGPIPE, SIG_IGN);   // a client or CGI that leaves must never kill the server
+    std::signal(SIGPIPE, SIG_IGN);
     if (ac > 2)
     {
         std::cerr << "Usage: " << av[0] << " [configuration file]" << std::endl;
@@ -61,5 +44,4 @@ int main(int ac, char **av)
         std::cerr << "Fatal Error: " << e.what() << std::endl;
         return 1;
     }
-    // return (0);
 }

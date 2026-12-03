@@ -105,8 +105,6 @@ bool Response::readFile(const std::string& path, std::string& out) {
     return true;
 }
 
-// Build filesystem path from location root and request path.
-// Important: location "/" must not remove the first character incorrectly.
 static std::string buildFilesystemPath(
     const std::string& root,
     const std::string& location,
@@ -132,7 +130,6 @@ static std::string buildFilesystemPath(
     return result;
 }
 
-// Longest matching location.
 const LocationConfig* Response::findLocation(
     const ServerConfig& cfg,
     const std::string& path)
@@ -488,7 +485,6 @@ int Response::prepareCGIConfig(
         return -1;
     }
 
-    // FIX: use the same filesystem path resolution as normal GET.
     std::string fsPath = buildFilesystemPath(
         loc->_root,
         loc->_path,
@@ -584,7 +580,6 @@ void Response::build(
 
     const std::string& path = req.getPath();
 
-    // 1. Find matching location
     const LocationConfig* loc = findLocation(*config, path);
 
     if (!loc) {
@@ -594,7 +589,6 @@ void Response::build(
 
     const std::string& root = loc->_root;
 
-    // 2. Redirect
     if (!loc->_redirect.empty()) {
         std::string::size_type sp = loc->_redirect.find(' ');
         int code = std::atoi(loc->_redirect.substr(0, sp).c_str());
@@ -603,13 +597,11 @@ void Response::build(
         return;
     }
 
-    // 3. Prevent path traversal
     if (path.find("..") != std::string::npos) {
         setError(403, *config, root);
         return;
     }
 
-    // 4. Check allowed methods
     if (!isMethodAllowed(*loc, req.getMethod())) {
         setError(405, *config, root);
 
@@ -626,7 +618,6 @@ void Response::build(
         return;
     }
 
-    // 5. Check request body size
     unsigned long declared = std::strtoul(
         req.getHeader("content-length").c_str(),
         NULL,
@@ -640,14 +631,12 @@ void Response::build(
         return;
     }
 
-    // 6. FIX: correct filesystem path construction.
     std::string fsPath = buildFilesystemPath(
         root,
         loc->_path,
         path
     );
 
-    // 7. Dispatch
     if (req.getMethod() == "GET") {
         handleGet(fsPath, path, *loc, *config);
     }

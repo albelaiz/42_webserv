@@ -37,15 +37,14 @@ std::string Request::toLower(const std::string& s) {
     return r;
 }
 
-// "GET /page?x=1 HTTP/1.1"  ->  method, uri, version (+ path / query)
 bool Request::parseRequestLine(const std::string& line) {
     std::stringstream ss(line);
     std::string extra;
     if (!(ss >> _method >> _uri >> _version))
         return false;
-    if (ss >> extra)                              // more than 3 words -> bad
+    if (ss >> extra)
         return false;
-    if (_version.compare(0, 5, "HTTP/") != 0)     // must look like HTTP/1.1
+    if (_version.compare(0, 5, "HTTP/") != 0)
         return false;
     if (_uri[0] != '/')
         return false;
@@ -61,13 +60,12 @@ bool Request::parseRequestLine(const std::string& line) {
     return true;
 }
 
-// "Host: localhost:8080" -> _headers["host"] = "localhost:8080"
 bool Request::parseHeaderLine(const std::string& line) {
     size_t colon = line.find(':');
     if (colon == std::string::npos || colon == 0)
         return false;
 
-    std::string key = toLower(line.substr(0, colon));   // headers are case-insensitive
+    std::string key = toLower(line.substr(0, colon));
     std::string value = line.substr(colon + 1);
 
     size_t start = value.find_first_not_of(" \t");
@@ -86,7 +84,6 @@ bool Request::parseHeaderLine(const std::string& line) {
     return true;
 }
 
-// Transfer-Encoding: chunked  ->  "5\r\nhello\r\n0\r\n\r\n"  ->  "hello"
 bool Request::decodeChunked(const std::string& data, size_t pos) {
     _body.clear();
     while (true) {
@@ -133,7 +130,7 @@ bool Request::parse(const std::string& rawBuffer) {
             break;
         std::string headerLine = rawBuffer.substr(start, lineEnd - start);
         if (!headerLine.empty() && !parseHeaderLine(headerLine))
-            return false;                         // malformed header -> 400
+            return false;
         start = lineEnd + 2;
     }
 
@@ -150,7 +147,6 @@ bool Request::parse(const std::string& rawBuffer) {
             unsigned long len = std::strtoul(cl.c_str(), NULL, 10);
             if (rawBuffer.size() - bodyStart >= len)
                 _body.assign(rawBuffer, bodyStart, len);
-            // else: body too big / not fully read, Response will answer 413
         }
     }
 

@@ -8,11 +8,11 @@
 class Request {
 private:
     std::string                         _method;
-    std::string                         _uri;      // full: /page?x=1
-    std::string                         _path;     // /page
-    std::string                         _query;    // x=1
+    std::string                         _uri;
+    std::string                         _path;
+    std::string                         _query;
     std::string                         _version;
-    std::map<std::string, std::string>  _headers;  // keys are lowercase
+    std::map<std::string, std::string>  _headers;
     std::string                         _body;
     bool                                _isComplete;
 
@@ -35,7 +35,7 @@ public:
     const std::string& getPath() const;
     const std::string& getQuery() const;
     const std::string& getBody() const;
-    void               swapBody(std::string& other); // steal the body, no copy
+    void               swapBody(std::string& other);
     std::string        getHeader(const std::string& key) const;
     const std::map<std::string, std::string>& getHeaders() const;
     bool               isComplete() const;
