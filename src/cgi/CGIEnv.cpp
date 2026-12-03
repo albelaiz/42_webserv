@@ -3,17 +3,16 @@
 /*                                                        :::      ::::::::   */
 /*   CGIEnv.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/30 17:55:49 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/11/30 17:55:51 by yaamaich         ###   ########.fr       */
+/*   Updated: 2026/12/03 18:30:56 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "../../includes/CGI.hpp"
 #include <cctype>
 
-// CGI/1.1 environment (RFC 3875) + every request header as HTTP_<NAME>.
 std::vector<std::string> CGI::buildEnvironment(const Config& c)
 {
     std::vector<std::string> env;

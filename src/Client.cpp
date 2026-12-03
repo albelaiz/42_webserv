@@ -6,7 +6,7 @@
 /*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 22:33:33 by imatouil          #+#    #+#             */
-/*   Updated: 2026/12/03 18:22:24 by albelaiz         ###   ########.fr       */
+/*   Updated: 2026/12/03 18:28:10 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -101,7 +101,6 @@ bool	Client::isRequestComplet() const
 	if (headers.find("\r\ntransfer-encoding:") != std::string::npos
 		&& headers.find("chunked") != std::string::npos)
 	{
-		// the terminating chunk is the last thing in the stream
 		return (_in.size() >= bodyStart + 5
 			&& _in.compare(_in.size() - 5, 5, "0\r\n\r\n") == 0);
 	}

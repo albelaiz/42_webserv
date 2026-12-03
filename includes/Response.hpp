@@ -53,7 +53,6 @@ private:
 public:
     static const LocationConfig* findLocation(
         const ServerConfig& cfg, const std::string& path);
-    // body limit that applies to `path` (location overrides server)
     static size_t bodyLimit(const ServerConfig& cfg, const std::string& path);
 
     Response();
@@ -64,10 +63,6 @@ public:
     void build(const Request& req, const ServerConfig* config);
     std::string serialize() const;
 
-    // Returns:
-    //  1 = CGI request prepared successfully
-    //  0 = not a CGI request
-    // -1 = CGI request rejected; use serialize() for the error
     int prepareCGIConfig(
         const Request& req,
         const ServerConfig* config,

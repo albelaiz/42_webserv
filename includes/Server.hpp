@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.hpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: emad <emad@student.42.fr>                  +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 16:21:36 by imatouil          #+#    #+#             */
-/*   Updated: 2026/10/22 12:55:15 by emad             ###   ########.fr       */
+/*   Updated: 2026/12/03 18:30:41 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -36,9 +36,9 @@ class Server
 		std::vector<int>					_listeners;
 		std::map<int, const ServerConfig*>	_listenerConfig;
 		std::vector<struct pollfd>			_fds;
-		std::vector<struct pollfd>			_pollBuf; // _fds + CGI pipes
+		std::vector<struct pollfd>			_pollBuf;
 		std::map<int, Client>				_clients;
-		std::map<int, CGI*>					_cgis; // client fd -> running CGI
+		std::map<int, CGI*>					_cgis;
 
 		Server(const Server &);
 		Server& operator=(const Server &);
@@ -46,18 +46,17 @@ class Server
 		void	acceptClient(int listnerFd);
 		void	handelRead(size_t i, bool &closeIt);
 		void	handelWrite(size_t i, bool &closeIt);
-		void	removeClient(int clienfd); // add sgs yssy
+		void	removeClient(int clienfd);
 		void	addPollFd(int fd, short events);
 		bool	isListener(int fd) const;
 		void	pollCgis();
 		void	dropCgi(int clientFd);
 	public:
-		// explicit Server(int port);
 		explicit Server(const std::vector<ServerConfig> &configs);
 		~Server();
 		
-		bool	init(); // socket, bind, listen, non-blocking
-		void	run(); // poll loop
+		bool	init();
+		void	run();
 };
 
 #endif

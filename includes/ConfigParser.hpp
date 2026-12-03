@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   ConfigParser.hpp                                   :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
+/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 17:11:13 by emad              #+#    #+#             */
-/*   Updated: 2026/11/29 19:50:07 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/12/03 18:29:52 by albelaiz         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -30,13 +30,11 @@ class ConfigParser
 
         void    regesterHandlers();
         
-        // Server directive handlers
         void    handleListen(TokenStream& tStream, ServerBuilder& sBuilder);
         void    handleServerName(TokenStream &tStream, ServerBuilder &sBuilder);
         void    handleBodySize(TokenStream &tStream, ServerBuilder &sBuilder);
         void    handleErrorPage(TokenStream &tStream, ServerBuilder &sBuilder);
         void    handleLocation(TokenStream &tStream, ServerBuilder &sBuilder);
-        // Location directive handlers
 
         void    handleRoot(TokenStream& tStream, LocationBuilder& lBuilder);
         void    handleIndex(TokenStream& tStream, LocationBuilder& lBuilder);

@@ -29,7 +29,6 @@ public:
 
     bool parse(const std::string& rawBuffer);
 
-    // Getters
     const std::string& getMethod() const;
     const std::string& getUri() const;
     const std::string& getPath() const;
