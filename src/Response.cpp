@@ -172,6 +172,16 @@ size_t Response::bodyLimit(
 
     return cfg._clientMaxBodySize;
 }
+void Response::setAllowHeader(const LocationConfig& loc)
+{
+    std::string allow;
+    for (size_t i = 0; i < loc._allowedMethods.size(); i++) {
+        if (i > 0)
+            allow += ", ";
+        allow += loc._allowedMethods[i];
+    }
+    _extraHeaders += "Allow: " + allow + "\r\n";
+}
 
 bool Response::isMethodAllowed(
     const LocationConfig& loc,
@@ -466,6 +476,7 @@ int Response::prepareCGIConfig(
 
     if (!isMethodAllowed(*loc, req.getMethod())) {
         setError(405, *config, loc->_root);
+        setAllowHeader(*loc);
         return -1;
     }
 

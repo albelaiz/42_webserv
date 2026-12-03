@@ -23,6 +23,7 @@ private:
         const LocationConfig& loc, const std::string& method);
 
     void setStatus(int code);
+    void setAllowHeader(const LocationConfig& loc);
     void setError(int code, const ServerConfig& cfg,
                   const std::string& root);
     void setRedirect(const std::string& url);
