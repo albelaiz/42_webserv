@@ -1,22 +1,10 @@
-/* ************************************************************************** */
-/*                                                                            */
-/*                                                        :::      ::::::::   */
-/*   CGIEnv.cpp                                         :+:      :+:    :+:   */
-/*                                                    +:+ +:+         +:+     */
-/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
-/*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2026/11/30 17:55:49 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/12/03 18:30:56 by albelaiz         ###   ########.fr       */
-/*                                                                            */
-/* ************************************************************************** */
-
 #include "../../includes/CGI.hpp"
 #include <cctype>
 
 std::vector<std::string> CGI::buildEnvironment(const Config& c)
 {
     std::vector<std::string> env;
-    std::string host = c.serverName.substr(0, c.serverName.find(':')); // no port
+    std::string host = c.serverName.substr(0, c.serverName.find(':'));
     std::string uri = c.requestUri;
     if (!c.queryString.empty())
         uri += "?" + c.queryString;
@@ -38,11 +26,8 @@ std::vector<std::string> CGI::buildEnvironment(const Config& c)
     env.push_back("CONTENT_LENGTH=" + intToString(c.body.size()));
     env.push_back("REMOTE_ADDR=" + c.remoteAddr);
     env.push_back("REMOTE_PORT=" + c.remotePort);
-    env.push_back("REDIRECT_STATUS=200");   // needed by php-cgi
+    env.push_back("REDIRECT_STATUS=200");
 
-    // "user-agent: x" -> "HTTP_USER_AGENT=x". Content-Type/Length already
-    // have their own variables. "Proxy" is skipped: HTTP_PROXY would let a
-    // client choose the script's proxy (the "httpoxy" vulnerability).
     std::map<std::string, std::string>::const_iterator it;
     for (it = c.httpHeaders.begin(); it != c.httpHeaders.end(); ++it)
     {

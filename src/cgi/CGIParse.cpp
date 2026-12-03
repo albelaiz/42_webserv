@@ -1,53 +1,39 @@
-/* ************************************************************************** */
-/*                                                                            */
-/*                                                        :::      ::::::::   */
-/*   CGIParse.cpp                                       :+:      :+:    :+:   */
-/*                                                    +:+ +:+         +:+     */
-/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
-/*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2026/11/30 17:56:09 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/11/30 17:56:11 by yaamaich         ###   ########.fr       */
-/*                                                                            */
-/* ************************************************************************** */
-
 #include "../../includes/CGI.hpp"
 #include <sstream>
 
-// Turn the CGI output ("Header: value" lines, empty line, body) into an
-// HTTP response. Any malformed output gives 500.
 void CGI::parseOutput(Result& r)
 {
     size_t end = _output.find("\r\n\r\n");
     size_t sepLen = 4;
     size_t lf = _output.find("\n\n");
-    if (lf < end)                           // npos is the biggest value
+    if (lf < end)
     {
         end = lf;
         sepLen = 2;
     }
     if (!_exitOk || end == std::string::npos)
-        return setFail(r, 500);             // crashed, or no empty line
+        return setFail(r, 500);
 
     std::istringstream lines(_output.substr(0, end));
     _output.erase(0, end + sepLen);
-    r.body.swap(_output);                   // the rest is the body (no copy)
+    r.body.swap(_output);
 
     int status = 200;
     std::string reason;
     std::string type = "text/html";
-    std::string extra;                      // headers passed to the client
+    std::string extra;
     bool hasStatus = false;
     std::string line;
     while (std::getline(lines, line))
     {
         size_t colon = line.find(':');
         if (colon == std::string::npos)
-            return setFail(r, 500);         // not "Name: value"
+            return setFail(r, 500);
         std::string name = trim(line.substr(0, colon));
         std::string key = toLower(name);
         std::string value = trim(line.substr(colon + 1));
 
-        if (key == "status")                // "Status: 404 Not Found"
+        if (key == "status")
         {
             std::istringstream ss(value);
             ss >> status;
@@ -60,10 +46,10 @@ void CGI::parseOutput(Result& r)
         else if (key == "content-type")
             type = value;
         else if (key != "content-length" && key != "connection"
-                 && key != "transfer-encoding")      // the server sets those
+                 && key != "transfer-encoding")
         {
             if (key == "location" && !hasStatus)
-                status = 302;               // redirect without Status
+                status = 302;
             extra += name + ": " + value + "\r\n";
         }
     }

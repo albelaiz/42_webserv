@@ -1,15 +1,3 @@
-/* ************************************************************************** */
-/*                                                                            */
-/*                                                        :::      ::::::::   */
-/*   CGIUtils.cpp                                       :+:      :+:    :+:   */
-/*                                                    +:+ +:+         +:+     */
-/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
-/*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2026/11/30 17:56:28 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/11/30 17:58:49 by yaamaich         ###   ########.fr       */
-/*                                                                            */
-/* ************************************************************************** */
-
 #include "../../includes/CGI.hpp"
 #include <cctype>
 #include <unistd.h>
@@ -62,7 +50,6 @@ const char* CGI::reasonPhrase(int code)
     }
 }
 
-// Replace the result with a small HTML error page.
 void CGI::setFail(Result& r, int code)
 {
     std::string title = intToString(code) + " " + reasonPhrase(code);
@@ -74,7 +61,6 @@ void CGI::setFail(Result& r, int code)
     r.ready = true;
 }
 
-// Subject (macOS part): fcntl() only with F_SETFL, O_NONBLOCK, FD_CLOEXEC.
 void CGI::setCloexec(int fd)  { fcntl(fd, F_SETFD, FD_CLOEXEC); }
 void CGI::setNonBlock(int fd) { fcntl(fd, F_SETFL, O_NONBLOCK); }
 

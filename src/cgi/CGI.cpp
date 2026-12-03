@@ -1,29 +1,15 @@
-/* ************************************************************************** */
-/*                                                                            */
-/*                                                        :::      ::::::::   */
-/*   CGI.cpp                                            :+:      :+:    :+:   */
-/*                                                    +:+ +:+         +:+     */
-/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
-/*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2026/11/30 17:55:41 by yaamaich          #+#    #+#             */
-/*   Updated: 2026/12/03 18:31:36 by albelaiz         ###   ########.fr       */
-/*                                                                            */
-/* ************************************************************************** */
-
 #include "../../includes/CGI.hpp"
 #include <sstream>
 #include <sys/wait.h>
 
 CGI::CGI() : _pid(-1), _inFd(-1), _outFd(-1), _bodySent(0), _startTime(0), _exitOk(false) {}
 
-// The Server deletes the CGI when it is finished or when the client is gone:
-// stop the child (and anything it started), reap it, close our pipe ends.
 CGI::~CGI()
 {
     if (_pid > 0)
     {
         killProcessTree(_pid);
-        waitpid(_pid, NULL, 0);     // no zombie
+        waitpid(_pid, NULL, 0);
     }
     closeFd(_inFd);
     closeFd(_outFd);
