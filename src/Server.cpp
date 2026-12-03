@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/28 09:39:24 by imatouil          #+#    #+#             */
-/*   Updated: 2026/12/03 18:20:44 by albelaiz         ###   ########.fr       */
+/*   Updated: 2026/12/03 21:58:28 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -19,14 +19,18 @@
 #include <cstring>
 #include <iostream>
 #include <cerrno>
+#include <ctime>
+#include <set>
 
+#define CLIENT_IDLE_TIMEOUT 30
 
-
-Server::Server(const std::vector<ServerConfig> &configs) : _configs(configs) {}
+Server::Server(const std::vector<ServerConfig> &configs)
+	: _configs(configs) {}
 
 Server::~Server()
 {
-	for (std::map<int, CGI*>::iterator it = _cgis.begin(); it != _cgis.end(); ++it)
+	for (std::map<int, CGI*>::iterator it = _cgis.begin();
+		 it != _cgis.end(); ++it)
 		delete it->second;
 	for (size_t i = 0; i < _fds.size(); i++)
 		close(_fds[i].fd);
@@ -36,19 +40,22 @@ bool	Server::init()
 {
 	if (_configs.empty())
 	{
-		std::cerr << "Error: No server configurations provided" << std::endl;
+		std::cerr << "Error: No server configurations provided"
+				  << std::endl;
 		return (false);
 	}
 	for (size_t i = 0; i < _configs.size(); i++)
 	{
-		int	listener = socket(AF_INET, SOCK_STREAM, 0);
+		int listener = socket(AF_INET, SOCK_STREAM, 0);
 		if (listener < 0)
 		{
-			std::cerr << "Error: socket() creattion falied" << std::endl;
+			std::cerr << "Error: socket() creation failed"
+					  << std::endl;
 			return (false);
 		}
 		int opt = 1;
-		if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0)
+		if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR,
+					   &opt, sizeof(opt)) < 0)
 		{
 			close(listener);
 			return (false);
@@ -56,25 +63,28 @@ bool	Server::init()
 		struct sockaddr_in addr;
 		std::memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
-		if (_configs[i]._host.empty() || _configs[i]._host == "0.0.0.0")
+		if (_configs[i]._host.empty()
+			|| _configs[i]._host == "0.0.0.0")
 			addr.sin_addr.s_addr = htonl(INADDR_ANY);
 		else
-			addr.sin_addr.s_addr = inet_addr(_configs[i]._host.c_str());
+			addr.sin_addr.s_addr = inet_addr(
+				_configs[i]._host.c_str());
 		addr.sin_port = htons(_configs[i]._port);
-
 		if (bind(listener, (struct sockaddr*)&addr, sizeof(addr)) < 0
 			|| listen(listener, 128) < 0
 			|| fcntl(listener, F_SETFL, O_NONBLOCK) < 0
 			|| fcntl(listener, F_SETFD, FD_CLOEXEC) < 0)
 		{
-			std::cerr << "Error: bind/listen failed on port " << _configs[i]._port << std::endl;
+			std::cerr << "Error: bind/listen failed on port "
+					  << _configs[i]._port << std::endl;
 			close(listener);
-			return false;
+			return (false);
 		}
 		_listeners.push_back(listener);
 		_listenerConfig[listener] = &_configs[i];
 		addPollFd(listener, POLLIN);
-		std::cout << "Listening on " << _configs[i]._host << ":" << _configs[i]._port << std::endl;
+		std::cout << "Listening on " << _configs[i]._host
+				  << ":" << _configs[i]._port << std::endl;
 	}
 	return (true);
 }
@@ -102,123 +112,141 @@ void	Server::acceptClient(int listenerFd)
 {
 	int cfd = accept(listenerFd, NULL, NULL);
 	if (cfd < 0)
-		return ;
-	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0 || fcntl(cfd, F_SETFD, FD_CLOEXEC) < 0)
+		return;
+	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0
+		|| fcntl(cfd, F_SETFD, FD_CLOEXEC) < 0)
 	{
 		close(cfd);
 		return;
 	}
 	const ServerConfig* conf = NULL;
-    std::map<int, const ServerConfig*>::iterator it = _listenerConfig.find(listenerFd);
-    if (it != _listenerConfig.end())
-        conf = it->second;
-
-    addPollFd(cfd, POLLIN);
-    _clients[cfd] = Client(cfd, conf);
-    std::cout << "New client accepted on fd: " << cfd << std::endl;
+	std::map<int, const ServerConfig*>::iterator it =
+		_listenerConfig.find(listenerFd);
+	if (it != _listenerConfig.end())
+		conf = it->second;
+	addPollFd(cfd, POLLIN);
+	_clients[cfd] = Client(cfd, conf);
+	std::cout << "New client accepted on fd: "
+			  << cfd << std::endl;
 }
 
 void	Server::dropCgi(int clientFd)
 {
 	std::map<int, CGI*>::iterator it = _cgis.find(clientFd);
 	if (it == _cgis.end())
-		return ;
+		return;
 	delete it->second;
 	_cgis.erase(it);
 }
 
-void	Server::removeClient(int clienfd)
+void	Server::removeClient(int clientFd)
 {
-	dropCgi(clienfd);
+	std::map<int, Client>::iterator clientIt =
+		_clients.find(clientFd);
+
+	if (clientIt == _clients.end())
+		return;
+	dropCgi(clientFd);
 	for (size_t i = 0; i < _fds.size(); i++)
-    {
-        if (_fds[i].fd == clienfd)
-        {
-            _fds.erase(_fds.begin() + i);
-            break;
-        }
-    }
-    close(clienfd);
-    _clients.erase(clienfd);
-    std::cout << "Closed and removed client fd: " << clienfd << std::endl;
+	{
+		if (_fds[i].fd == clientFd)
+		{
+			_fds.erase(_fds.begin() + i);
+			break;
+		}
+	}
+	close(clientFd);
+	_clients.erase(clientIt);
+	std::cout << "Closed and removed client fd: "
+			  << clientFd << std::endl;
 }
 
-void	Server::handelRead(size_t i, bool &closeIT)
+void	Server::handelRead(size_t i, bool &closeIt)
 {
-    Client &c = _clients[_fds[i].fd];
+	Client &c = _clients[_fds[i].fd];
+
 	if (_cgis.count(_fds[i].fd))
 	{
 		if (!c.readFromSocket())
-			closeIT = true;
+			closeIt = true;
 		else
 			c.clearIn();
-		return ;
+		return;
 	}
-    if (!c.readFromSocket())
-    {
-        closeIT = true;
-        return;
-    }
-    if (!c.isRequestComplet())
-        return;
-
-    Request req;
-    if (!req.parse(c.getIn()))
-    {
-        c.setResponse("HTTP/1.1 400 Bad Request\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Request");
-        c.clearIn();
-        _fds[i].events = POLLOUT;
-        return;
-    }
-
-    Response res;
-    CGI::Config cgiCfg;
-    std::string addr = "127.0.0.1";
-    std::string port = "0";
-    struct sockaddr_in peer;
-    socklen_t plen = sizeof(peer);
-    if (getpeername(_fds[i].fd, (struct sockaddr*)&peer, &plen) == 0)
-    {
-        addr = inet_ntoa(peer.sin_addr);
-        port = CGI::intToString(ntohs(peer.sin_port));
-    }
-
-    int r = res.prepareCGIConfig(req, c.getDefaultConfig(), cgiCfg, addr, port);
-    if (r == 1)
-    {
-        req.swapBody(cgiCfg.body);
-        c.clearIn();
-        CGI* cgi = new CGI();
-        if (cgi->start(cgiCfg))
-        {
-            _cgis[_fds[i].fd] = cgi;
-            c.clearIn();
-            _fds[i].events = POLLIN;
-            return;
-        }
-        delete cgi;
-        c.setResponse("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 21\r\nConnection: close\r\n\r\nInternal Server Error");
-    }
-    else if (r == -1)
-        c.setResponse(res.serialize());
-    else
-    {
-        res.build(req, c.getDefaultConfig());
-        c.setResponse(res.serialize());
-    }
-    c.clearIn();
-    _fds[i].events = POLLOUT;
+	if (!c.readFromSocket())
+	{
+		closeIt = true;
+		return;
+	}
+	if (!c.isRequestComplet())
+		return;
+	Request req;
+	if (!req.parse(c.getIn()))
+	{
+		c.setResponse(
+			"HTTP/1.1 400 Bad Request\r\n"
+			"Content-Length: 11\r\n"
+			"Connection: close\r\n\r\n"
+			"Bad Request");
+		c.clearIn();
+		_fds[i].events = POLLOUT;
+		return;
+	}
+	Response res;
+	CGI::Config cgiCfg;
+	std::string addr = "127.0.0.1";
+	std::string port = "0";
+	struct sockaddr_in peer;
+	socklen_t plen = sizeof(peer);
+	if (getpeername(_fds[i].fd,
+					(struct sockaddr*)&peer, &plen) == 0)
+	{
+		addr = inet_ntoa(peer.sin_addr);
+		port = CGI::intToString(ntohs(peer.sin_port));
+	}
+	int r = res.prepareCGIConfig(
+		req, c.getDefaultConfig(), cgiCfg, addr, port);
+	if (r == 1)
+	{
+		req.swapBody(cgiCfg.body);
+		c.clearIn();
+		CGI* cgi = new CGI();
+		if (cgi->start(cgiCfg))
+		{
+			_cgis[_fds[i].fd] = cgi;
+			c.clearIn();
+			_fds[i].events = POLLIN;
+			return;
+		}
+		delete cgi;
+		c.setResponse(
+			"HTTP/1.1 500 Internal Server Error\r\n"
+			"Content-Length: 21\r\n"
+			"Connection: close\r\n\r\n"
+			"Internal Server Error");
+	}
+	else if (r == -1)
+		c.setResponse(res.serialize());
+	else
+	{
+		res.build(req, c.getDefaultConfig());
+		c.setResponse(res.serialize());
+	}
+	c.clearIn();
+	_fds[i].events = POLLOUT;
 }
-
 
 void	Server::pollCgis()
 {
 	std::vector<int> finished;
-	for (std::map<int, CGI*>::iterator it = _cgis.begin(); it != _cgis.end(); ++it)
+	for (std::map<int, CGI*>::iterator it = _cgis.begin();
+		 it != _cgis.end(); ++it)
 	{
 		CGI* cgi = it->second;
-		short inEv = 0, outEv = 0;
-		int inFd = cgi->getInputFd(), outFd = cgi->getOutputFd();
+		short inEv = 0;
+		short outEv = 0;
+		int inFd = cgi->getInputFd();
+		int outFd = cgi->getOutputFd();
 		for (size_t k = _fds.size(); k < _pollBuf.size(); k++)
 		{
 			if (inFd >= 0 && _pollBuf[k].fd == inFd)
@@ -228,14 +256,17 @@ void	Server::pollCgis()
 		}
 		CGI::Result res = cgi->handleEvents(inEv, outEv);
 		if (!res.ready)
-			continue ;
-		std::map<int, Client>::iterator cl = _clients.find(it->first);
+			continue;
+		std::map<int, Client>::iterator cl =
+			_clients.find(it->first);
 		if (cl != _clients.end())
 		{
 			cl->second.setResponse(res.headers, res.body);
 			for (size_t k = 0; k < _fds.size(); k++)
+			{
 				if (_fds[k].fd == it->first)
 					_fds[k].events = POLLOUT;
+			}
 		}
 		finished.push_back(it->first);
 	}
@@ -260,7 +291,8 @@ void	Server::run()
 	while (true)
 	{
 		_pollBuf = _fds;
-		for (std::map<int, CGI*>::iterator it = _cgis.begin(); it != _cgis.end(); ++it)
+		for (std::map<int, CGI*>::iterator it = _cgis.begin();
+			 it != _cgis.end(); ++it)
 		{
 			struct pollfd p;
 			p.revents = 0;
@@ -277,21 +309,24 @@ void	Server::run()
 				_pollBuf.push_back(p);
 			}
 		}
-
-		int timeout = _cgis.empty() ? -1 : 50;
-		if (poll(&_pollBuf[0], _pollBuf.size(), timeout) < 0)
+		int timeout = _cgis.empty() ? 1000 : 50;
+		int pollResult = poll(
+			&_pollBuf[0], _pollBuf.size(), timeout);
+		if (pollResult < 0)
 		{
 			if (errno == EINTR)
-				continue ;
+				continue;
+			std::cerr << "Error: poll() failed: "
+					  << strerror(errno) << std::endl;
 			break;
 		}
-		for (size_t i = 0; i < _fds.size(); i++)
+		size_t polledFdCount = _fds.size();
+
+		for (size_t i = 0; i < polledFdCount; i++)
 			_fds[i].revents = _pollBuf[i].revents;
-
 		pollCgis();
-
-		std::vector<int> toClose;
-		for (size_t i = 0; i < _fds.size(); i++)
+		std::set<int> toClose;
+		for (size_t i = 0; i < polledFdCount; i++)
 		{
 			short re = _fds[i].revents;
 			if (re == 0)
@@ -313,9 +348,27 @@ void	Server::run()
 					handelWrite(i, closeIt);
 			}
 			if (closeIt)
-				toClose.push_back(_fds[i].fd);
+				toClose.insert(_fds[i].fd);
 		}
-		for (size_t k = 0; k < toClose.size(); k++)
-			removeClient(toClose[k]);
+		std::time_t now = std::time(NULL);
+		for (std::map<int, Client>::iterator it = _clients.begin();
+			 it != _clients.end(); ++it)
+		{
+			if (_cgis.count(it->first))
+				continue;
+
+			if (now - it->second.getLastActivity()
+				>= CLIENT_IDLE_TIMEOUT)
+			{
+				toClose.insert(it->first);
+				std::cout << "Client fd " << it->first
+						  << " timed out after "
+						  << CLIENT_IDLE_TIMEOUT
+						  << " seconds" << std::endl;
+			}
+		}
+		for (std::set<int>::iterator it = toClose.begin();
+			 it != toClose.end(); ++it)
+			removeClient(*it);
 	}
 }

@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.hpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: albelaiz <albelaiz@student.42.fr>          +#+  +:+       +#+        */
+/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 16:21:36 by imatouil          #+#    #+#             */
-/*   Updated: 2026/12/03 18:30:41 by albelaiz         ###   ########.fr       */
+/*   Updated: 2026/12/03 21:52:56 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -15,7 +15,9 @@
 
 #include <vector>
 #include <map>
+#include <set>
 #include <string>
+#include <ctime>
 #include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -43,18 +45,19 @@ class Server
 		Server(const Server &);
 		Server& operator=(const Server &);
 
-		void	acceptClient(int listnerFd);
+		void	acceptClient(int listenerFd);
 		void	handelRead(size_t i, bool &closeIt);
 		void	handelWrite(size_t i, bool &closeIt);
-		void	removeClient(int clienfd);
+		void	removeClient(int clientFd);
 		void	addPollFd(int fd, short events);
 		bool	isListener(int fd) const;
 		void	pollCgis();
 		void	dropCgi(int clientFd);
+
 	public:
 		explicit Server(const std::vector<ServerConfig> &configs);
 		~Server();
-		
+
 		bool	init();
 		void	run();
 };

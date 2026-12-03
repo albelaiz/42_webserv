@@ -6,7 +6,7 @@
 /*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 18:54:47 by imatouil          #+#    #+#             */
-/*   Updated: 2026/11/29 23:12:59 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/12/03 21:50:51 by imatouil         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -15,6 +15,7 @@
 
 #include <string>
 #include <cstddef>
+#include <ctime>
 #include <sys/socket.h>
 #include <unistd.h>
 #include "ConfigData.hpp"
@@ -27,17 +28,20 @@ class Client
 		std::string			_out;
 		ssize_t				_sent;
 		const ServerConfig*	_defaultConfig;
+		std::time_t			_lastActivity;
+
 	public:
 		Client();
-		explicit Client(int clinetFd, const ServerConfig* config = NULL);
+		explicit Client(int clientFd, const ServerConfig* config = NULL);
 		Client(const Client& obj);
-		Client&	operator=(const Client& obj);
+		Client& operator=(const Client& obj);
 		~Client();
 
 		int	getFd() const;
 		const std::string& getIn() const;
 		const ServerConfig* getDefaultConfig() const;
-		
+		std::time_t getLastActivity() const;
+
 		bool	hasPendingOut() const;
 		bool	readFromSocket();
 		bool	writeToSocket();
