@@ -596,7 +596,10 @@ void Response::build(
 
     // 2. Redirect
     if (!loc->_redirect.empty()) {
-        setRedirect(loc->_redirect);
+        std::string::size_type sp = loc->_redirect.find(' ');
+        int code = std::atoi(loc->_redirect.substr(0, sp).c_str());
+        setRedirect(loc->_redirect.substr(sp + 1));
+        setStatus(code);
         return;
     }
 

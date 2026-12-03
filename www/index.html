@@ -1,11 +1,66 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>Document</title>
+    <meta charset="utf-8">
+    <title>Webserv — Tests</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; background: #fff; color: #222; }
+        h2 { margin-top: 32px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+        li { margin: 6px 0; }
+        small { color: #888; }
+        textarea, input[type=text] { width: 100%; box-sizing: border-box; }
+    </style>
 </head>
 <body>
-	<h1>Hello Funny World</h1>
+    <h1>Webserv Tests</h1>
+
+    <h2>CGI — GET</h2>
+    <ul>
+        <li><a href="/cgi-bin/test.py?name=webserv&lang=cpp98">Python CGI</a> <small>200</small></li>
+        <li><a href="/cgi-bin/test.sh?name=webserv&lang=cpp98">Bash CGI</a> <small>200</small></li>
+        <li><a href="/cgi-bin/error.py">Custom status</a> <small>418</small></li>
+        <li><a href="/cgi-bin/crash.py">Script crash</a> <small>500</small></li>
+        <li><a href="/cgi-bin/slow.py">Slow script (5 s)</a> <small>200</small></li>
+        <li><a href="/cgi-bin/nope.py">Script not found</a> <small>404</small></li>
+    </ul>
+
+    <h2>CGI — POST</h2>
+    <form action="/cgi-bin/test.py" method="post">
+        <p><input type="text" name="msg" value="hello from the form"></p>
+        <button type="submit">POST to Python CGI</button>
+        <button type="submit" formaction="/cgi-bin/test.sh">POST to Bash CGI</button>
+    </form>
+
+    <h2>Upload</h2>
+    <form action="/uploads" method="post" enctype="multipart/form-data">
+        <p><input type="file" name="file"></p>
+        <button type="submit">Upload file</button> <small>201</small>
+    </form>
+    <p><a href="/uploads/">See uploaded files</a> <small>autoindex</small></p>
+
+    <h2>Delete</h2>
+    <p><input type="text" id="delName" placeholder="file name, e.g. upload_1796250657_1"></p>
+    <button onclick="del()">Delete file</button> <small>204, then 404</small>
+    <p id="delResult"></p>
+
+    <h2>Errors</h2>
+    <ul>
+        <li><a href="/does-not-exist">Page not found</a> <small>404</small></li>
+        <li><a href="/redirect">Redirect to home</a> <small>301</small></li>
+    </ul>
+    <form action="/post_body" method="post">
+        <p><textarea name="big" rows="3">This body is longer than 100 bytes, so the server must refuse it with 413 Payload Too Large. Hello hello hello.</textarea></p>
+        <button type="submit">Send body over the limit</button> <small>413</small>
+    </form>
+
+    <script>
+        function del() {
+            var name = document.getElementById("delName").value.trim();
+            if (!name) return;
+            fetch("/uploads/" + encodeURIComponent(name), { method: "DELETE" })
+                .then(function (r) { document.getElementById("delResult").textContent = "DELETE " + name + " → " + r.status + " " + r.statusText; })
+                .catch(function (e) { document.getElementById("delResult").textContent = "Error: " + e; });
+        }
+    </script>
 </body>
 </html>
