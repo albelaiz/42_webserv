@@ -762,17 +762,7 @@ void Response::build(
             return;
         }
         setError(405, *config, root);
-
-        std::string allow;
-
-        for (size_t i = 0; i < loc->_allowedMethods.size(); i++) {
-            if (i > 0)
-                allow += ", ";
-
-            allow += loc->_allowedMethods[i];
-        }
-
-        _extraHeaders += "Allow: " + allow + "\r\n";
+        setAllowHeader(*loc);
         return;
     }
 
