@@ -1,4 +1,3 @@
-
 #include "../includes/Response.hpp"
 #include <fstream>
 #include <sstream>
@@ -50,6 +49,7 @@ std::string Response::statusText(int code) {
         case 201: return "Created";
         case 204: return "No Content";
         case 301: return "Moved Permanently";
+        case 302: return "Found";
         case 400: return "Bad Request";
         case 403: return "Forbidden";
         case 404: return "Not Found";
@@ -172,6 +172,14 @@ size_t Response::bodyLimit(
 
     return cfg._clientMaxBodySize;
 }
+// Does the requested target exist on disk? (used to answer 404 before 405)
+static bool targetExists(const std::string& root, const std::string& locPath,
+                         const std::string& path)
+{
+    struct stat st;
+    return stat(buildFilesystemPath(root, locPath, path).c_str(), &st) == 0;
+}
+
 void Response::setAllowHeader(const LocationConfig& loc)
 {
     std::string allow;
@@ -278,6 +286,11 @@ void Response::buildAutoindex(
         return;
     }
 
+    std::string base = path;
+
+    if (base.empty() || base[base.size() - 1] != '/')
+        base += "/";
+
     std::string html =
         "<html><body><h1>Index of " + path + "</h1><ul>";
 
@@ -289,12 +302,7 @@ void Response::buildAutoindex(
         if (name == "." || name == "..")
             continue;
 
-        html += "<li><a href=\"";
-
-        if (!path.empty() && path[path.size() - 1] != '/')
-            html += "/";
-
-        html += name + "\">" + name + "</a></li>";
+        html += "<li><a href=\"" + base + name + "\">" + name + "</a></li>";
     }
 
     closedir(dir);
@@ -370,6 +378,7 @@ static std::string lowerCopy(const std::string& s)
     return r;
 }
 
+// Content-Type: multipart/form-data; boundary=----abc  ->  boundary = "----abc"
 static bool getBoundary(const std::string& contentType, std::string& boundary)
 {
     std::string low = lowerCopy(contentType);
@@ -378,7 +387,7 @@ static bool getBoundary(const std::string& contentType, std::string& boundary)
     size_t p = low.find("boundary=");
     if (p == std::string::npos)
         return false;
-    std::string b = contentType.substr(p + 9);
+    std::string b = contentType.substr(p + 9);          // keep original case
     if (!b.empty() && b[0] == '"') {
         size_t e = b.find('"', 1);
         if (e == std::string::npos)
@@ -397,6 +406,7 @@ static bool getBoundary(const std::string& contentType, std::string& boundary)
     return true;
 }
 
+// Content-Disposition: form-data; name="f"; filename="a b.png"  ->  a b.png
 static std::string getFilename(const std::string& partHeaders)
 {
     std::string low = lowerCopy(partHeaders);
@@ -412,6 +422,7 @@ static std::string getFilename(const std::string& partHeaders)
     return (e == std::string::npos) ? v : v.substr(0, e);
 }
 
+// never trust a client file name: keep only the last path part, safe characters
 static std::string sanitizeFilename(const std::string& raw)
 {
     size_t slash = raw.find_last_of("/\\");
@@ -433,6 +444,8 @@ static std::string sanitizeFilename(const std::string& raw)
     return out;
 }
 
+// Splits the multipart body and writes every part that has a filename.
+// returns 0 = ok, -1 = malformed body (400), -2 = cannot write (500)
 static int saveMultipartFiles(const std::string& body, const std::string& boundary,
                               const std::string& dir, std::vector<std::string>& saved)
 {
@@ -442,12 +455,12 @@ static int saveMultipartFiles(const std::string& body, const std::string& bounda
         return -1;
     while (true) {
         pos += delim.size();
-        if (body.compare(pos, 2, "--") == 0)
+        if (body.compare(pos, 2, "--") == 0)              // closing delimiter
             break;
         if (body.compare(pos, 2, "\r\n") != 0)
             return -1;
         pos += 2;
-        size_t hEnd = body.find("\r\n\r\n", pos);
+        size_t hEnd = body.find("\r\n\r\n", pos);         // end of the part headers
         if (hEnd == std::string::npos)
             return -1;
         std::string headers = body.substr(pos, hEnd - pos);
@@ -457,7 +470,7 @@ static int saveMultipartFiles(const std::string& body, const std::string& bounda
             return -1;
 
         std::string fname = sanitizeFilename(getFilename(headers));
-        if (!fname.empty()) { 
+        if (!fname.empty()) {                              // a file (not a plain text field)
             std::ofstream out((dir + fname).c_str(), std::ios::binary);
             if (!out.is_open())
                 return -2;
@@ -467,7 +480,7 @@ static int saveMultipartFiles(const std::string& body, const std::string& bounda
             out.close();
             saved.push_back(fname);
         }
-        pos = next + 2;
+        pos = next + 2;                                    // now on the next delimiter
     }
     return 0;
 }
@@ -491,6 +504,7 @@ void Response::handlePost(
     if (dir[dir.size() - 1] != '/')
         dir += "/";
 
+    // 1) browser form upload: multipart/form-data, extract the real file bytes
     std::string boundary;
     if (getBoundary(req.getHeader("content-type"), boundary)) {
         std::vector<std::string> saved;
@@ -512,6 +526,7 @@ void Response::handlePost(
         return;
     }
 
+    // 2) raw upload (curl --data-binary): the whole body is the file
     std::string name = path.substr(path.rfind('/') + 1);
     if (name.empty() || path == loc._path) {
         static unsigned long counter = 0;
@@ -593,6 +608,10 @@ int Response::prepareCGIConfig(
     }
 
     if (!isMethodAllowed(*loc, req.getMethod())) {
+        if (!targetExists(loc->_root, loc->_path, path)) {
+            setError(404, *config, loc->_root);
+            return -1;
+        }
         setError(405, *config, loc->_root);
         setAllowHeader(*loc);
         return -1;
@@ -720,8 +739,14 @@ void Response::build(
 
     if (!loc->_redirect.empty()) {
         std::string::size_type sp = loc->_redirect.find(' ');
-        int code = std::atoi(loc->_redirect.substr(0, sp).c_str());
-        setRedirect(loc->_redirect.substr(sp + 1));
+        int code = 301;
+        std::string url = loc->_redirect;
+
+        if (sp != std::string::npos) {
+            code = std::atoi(loc->_redirect.substr(0, sp).c_str());
+            url = loc->_redirect.substr(sp + 1);
+        }
+        setRedirect(url);
         setStatus(code);
         return;
     }
@@ -732,6 +757,10 @@ void Response::build(
     }
 
     if (!isMethodAllowed(*loc, req.getMethod())) {
+        if (!targetExists(root, loc->_path, path)) {
+            setError(404, *config, root);
+            return;
+        }
         setError(405, *config, root);
 
         std::string allow;
