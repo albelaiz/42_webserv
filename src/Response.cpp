@@ -362,6 +362,116 @@ void Response::handleGet(
 
 /* ------------------------- POST ------------------------- */
 
+static std::string lowerCopy(const std::string& s)
+{
+    std::string r = s;
+    for (size_t i = 0; i < r.size(); i++)
+        r[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[i])));
+    return r;
+}
+
+static bool getBoundary(const std::string& contentType, std::string& boundary)
+{
+    std::string low = lowerCopy(contentType);
+    if (low.compare(0, 19, "multipart/form-data") != 0)
+        return false;
+    size_t p = low.find("boundary=");
+    if (p == std::string::npos)
+        return false;
+    std::string b = contentType.substr(p + 9);
+    if (!b.empty() && b[0] == '"') {
+        size_t e = b.find('"', 1);
+        if (e == std::string::npos)
+            return false;
+        b = b.substr(1, e - 1);
+    } else {
+        size_t e = b.find(';');
+        if (e != std::string::npos)
+            b = b.substr(0, e);
+        size_t last = b.find_last_not_of(" \t");
+        b = (last == std::string::npos) ? "" : b.substr(0, last + 1);
+    }
+    if (b.empty() || b.size() > 200)
+        return false;
+    boundary = b;
+    return true;
+}
+
+static std::string getFilename(const std::string& partHeaders)
+{
+    std::string low = lowerCopy(partHeaders);
+    size_t p = low.find("filename=");
+    if (p == std::string::npos)
+        return "";
+    std::string v = partHeaders.substr(p + 9);
+    if (!v.empty() && v[0] == '"') {
+        size_t e = v.find('"', 1);
+        return (e == std::string::npos) ? "" : v.substr(1, e - 1);
+    }
+    size_t e = v.find_first_of("; \t\r\n");
+    return (e == std::string::npos) ? v : v.substr(0, e);
+}
+
+static std::string sanitizeFilename(const std::string& raw)
+{
+    size_t slash = raw.find_last_of("/\\");
+    std::string n = (slash == std::string::npos) ? raw : raw.substr(slash + 1);
+    std::string out;
+    for (size_t i = 0; i < n.size(); i++) {
+        unsigned char c = static_cast<unsigned char>(n[i]);
+        if (std::isalnum(c) || c == '.' || c == '-' || c == '_')
+            out += static_cast<char>(c);
+        else
+            out += '_';
+    }
+    if (out.empty() || out == "." || out == "..")
+        return "";
+    if (out[0] == '.')
+        out = "_" + out;
+    if (out.size() > 100)
+        out = out.substr(out.size() - 100);
+    return out;
+}
+
+static int saveMultipartFiles(const std::string& body, const std::string& boundary,
+                              const std::string& dir, std::vector<std::string>& saved)
+{
+    const std::string delim = "--" + boundary;
+    size_t pos = body.find(delim);
+    if (pos == std::string::npos)
+        return -1;
+    while (true) {
+        pos += delim.size();
+        if (body.compare(pos, 2, "--") == 0)
+            break;
+        if (body.compare(pos, 2, "\r\n") != 0)
+            return -1;
+        pos += 2;
+        size_t hEnd = body.find("\r\n\r\n", pos);
+        if (hEnd == std::string::npos)
+            return -1;
+        std::string headers = body.substr(pos, hEnd - pos);
+        size_t dataStart = hEnd + 4;
+        size_t next = body.find("\r\n" + delim, dataStart);
+        if (next == std::string::npos)
+            return -1;
+
+        std::string fname = sanitizeFilename(getFilename(headers));
+        if (!fname.empty()) { 
+            std::ofstream out((dir + fname).c_str(), std::ios::binary);
+            if (!out.is_open())
+                return -2;
+            out.write(body.data() + dataStart, next - dataStart);
+            if (!out.good())
+                return -2;
+            out.close();
+            saved.push_back(fname);
+        }
+        pos = next + 2;
+    }
+    return 0;
+}
+
 void Response::handlePost(
     const Request& req,
     const std::string& path,
@@ -371,54 +481,62 @@ void Response::handlePost(
     if (loc._uploadStor.empty()) {
         setStatus(200);
         _contentType = "text/html";
-
         _body = "<html><body><h1>POST received</h1><p>" +
                 intToString(req.getBody().size()) +
                 " bytes</p></body></html>";
+        return;
+    }
 
+    std::string dir = loc._uploadStor;
+    if (dir[dir.size() - 1] != '/')
+        dir += "/";
+
+    std::string boundary;
+    if (getBoundary(req.getHeader("content-type"), boundary)) {
+        std::vector<std::string> saved;
+        int rc = saveMultipartFiles(req.getBody(), boundary, dir, saved);
+        if (rc == -2) {
+            setError(500, cfg, loc._root);
+            return;
+        }
+        if (rc == -1 || saved.empty()) {
+            setError(400, cfg, loc._root);
+            return;
+        }
+        setStatus(201);
+        _contentType = "text/html";
+        _body = "<html><body><h1>201 Created</h1><ul>";
+        for (size_t i = 0; i < saved.size(); i++)
+            _body += "<li>" + saved[i] + "</li>";
+        _body += "</ul></body></html>";
         return;
     }
 
     std::string name = path.substr(path.rfind('/') + 1);
-
     if (name.empty() || path == loc._path) {
         static unsigned long counter = 0;
         counter++;
-
         name = "upload_" +
                intToString(static_cast<unsigned long>(std::time(NULL))) +
                "_" + intToString(counter);
     }
 
-    std::string target = loc._uploadStor;
-
-    if (!target.empty() && target[target.size() - 1] != '/')
-        target += "/";
-
-    target += name;
-
-    std::ofstream out(target.c_str(), std::ios::binary);
-
+    std::ofstream out((dir + name).c_str(), std::ios::binary);
     if (!out.is_open()) {
         setError(500, cfg, loc._root);
         return;
     }
-
     out.write(req.getBody().data(), req.getBody().size());
-
     if (!out.good()) {
         out.close();
         setError(500, cfg, loc._root);
         return;
     }
-
     out.close();
 
     setStatus(201);
     _contentType = "text/html";
-
-    _body = "<html><body><h1>201 Created</h1><p>" +
-            name + "</p></body></html>";
+    _body = "<html><body><h1>201 Created</h1><p>" + name + "</p></body></html>";
 }
 
 /* ------------------------ DELETE ------------------------ */
