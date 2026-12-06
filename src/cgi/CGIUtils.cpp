@@ -2,6 +2,9 @@
 #include <cctype>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
+#include <cstdlib>
+#include <vector>
 
 std::string CGI::toLower(const std::string& s)
 {
@@ -61,7 +64,26 @@ void CGI::setFail(Result& r, int code)
     r.ready = true;
 }
 
-void CGI::setCloexec(int fd)  { fcntl(fd, F_SETFD, FD_CLOEXEC); }
+
+void CGI::closeInheritedFds()
+{
+    std::vector<int> fds;
+    DIR* dir = opendir("/proc/self/fd");
+    if (dir != NULL)
+    {
+        struct dirent* e;
+        while ((e = readdir(dir)) != NULL)
+            if (e->d_name[0] >= '0' && e->d_name[0] <= '9')
+                fds.push_back(std::atoi(e->d_name));
+        closedir(dir);
+    }
+    else
+        for (int fd = 3; fd < 1024; fd++) 
+            fds.push_back(fd);
+    for (size_t i = 0; i < fds.size(); i++)
+        if (fds[i] > 2)
+            close(fds[i]);
+}
 void CGI::setNonBlock(int fd) { fcntl(fd, F_SETFL, O_NONBLOCK); }
 
 void CGI::closeFd(int& fd)

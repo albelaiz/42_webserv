@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
+/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/28 09:39:24 by imatouil          #+#    #+#             */
-/*   Updated: 2026/12/03 21:58:28 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/12/06 20:22:24 by yaamaich         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -14,6 +14,7 @@
 #include "../includes/Request.hpp"
 #include "../includes/Response.hpp"
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include <set>
 
 #define CLIENT_IDLE_TIMEOUT 30
+#define MAX_DRAIN (128UL * 1024 * 1024)
 
 Server::Server(const std::vector<ServerConfig> &configs)
 	: _configs(configs) {}
@@ -67,13 +69,27 @@ bool	Server::init()
 			|| _configs[i]._host == "0.0.0.0")
 			addr.sin_addr.s_addr = htonl(INADDR_ANY);
 		else
-			addr.sin_addr.s_addr = inet_addr(
-				_configs[i]._host.c_str());
+		{
+			struct addrinfo hints;
+			struct addrinfo* res = NULL;
+			std::memset(&hints, 0, sizeof(hints));
+			hints.ai_family = AF_INET;
+			hints.ai_socktype = SOCK_STREAM;
+			if (getaddrinfo(_configs[i]._host.c_str(), NULL, &hints, &res) != 0
+				|| res == NULL)
+			{
+				std::cerr << "Error: invalid host "
+						  << _configs[i]._host << std::endl;
+				close(listener);
+				return (false);
+			}
+			addr.sin_addr = ((struct sockaddr_in*)res->ai_addr)->sin_addr;
+			freeaddrinfo(res);
+		}
 		addr.sin_port = htons(_configs[i]._port);
 		if (bind(listener, (struct sockaddr*)&addr, sizeof(addr)) < 0
 			|| listen(listener, 128) < 0
-			|| fcntl(listener, F_SETFL, O_NONBLOCK) < 0
-			|| fcntl(listener, F_SETFD, FD_CLOEXEC) < 0)
+			|| fcntl(listener, F_SETFL, O_NONBLOCK) < 0)
 		{
 			std::cerr << "Error: bind/listen failed on port "
 					  << _configs[i]._port << std::endl;
@@ -110,11 +126,14 @@ bool	Server::isListener(int fd) const
 
 void	Server::acceptClient(int listenerFd)
 {
-	int cfd = accept(listenerFd, NULL, NULL);
+
+	struct sockaddr_in peer;
+	socklen_t plen = sizeof(peer);
+	std::memset(&peer, 0, sizeof(peer));
+	int cfd = accept(listenerFd, (struct sockaddr*)&peer, &plen);
 	if (cfd < 0)
 		return;
-	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0
-		|| fcntl(cfd, F_SETFD, FD_CLOEXEC) < 0)
+	if (fcntl(cfd, F_SETFL, O_NONBLOCK) < 0)
 	{
 		close(cfd);
 		return;
@@ -125,7 +144,14 @@ void	Server::acceptClient(int listenerFd)
 	if (it != _listenerConfig.end())
 		conf = it->second;
 	addPollFd(cfd, POLLIN);
-	_clients[cfd] = Client(cfd, conf);
+
+	unsigned long ip = ntohl(peer.sin_addr.s_addr);
+	std::string addr = CGI::intToString((ip >> 24) & 255) + "."
+		+ CGI::intToString((ip >> 16) & 255) + "."
+		+ CGI::intToString((ip >> 8) & 255) + "."
+		+ CGI::intToString(ip & 255);
+	std::string port = CGI::intToString(ntohs(peer.sin_port));
+	_clients[cfd] = Client(cfd, conf, addr, port);
 	std::cout << "New client accepted on fd: "
 			  << cfd << std::endl;
 }
@@ -165,6 +191,12 @@ void	Server::handelRead(size_t i, bool &closeIt)
 {
 	Client &c = _clients[_fds[i].fd];
 
+	if (c.getDrain() > 0 && !c.hasPendingOut())
+	{
+		if (!c.drainSocket())
+			closeIt = true;
+		return;
+	}
 	if (_cgis.count(_fds[i].fd))
 	{
 		if (!c.readFromSocket())
@@ -194,16 +226,8 @@ void	Server::handelRead(size_t i, bool &closeIt)
 	}
 	Response res;
 	CGI::Config cgiCfg;
-	std::string addr = "127.0.0.1";
-	std::string port = "0";
-	struct sockaddr_in peer;
-	socklen_t plen = sizeof(peer);
-	if (getpeername(_fds[i].fd,
-					(struct sockaddr*)&peer, &plen) == 0)
-	{
-		addr = inet_ntoa(peer.sin_addr);
-		port = CGI::intToString(ntohs(peer.sin_port));
-	}
+	std::string addr = c.getAddr();	
+	std::string port = c.getPort();
 	int r = res.prepareCGIConfig(
 		req, c.getDefaultConfig(), cgiCfg, addr, port);
 	if (r == 1)
@@ -232,6 +256,8 @@ void	Server::handelRead(size_t i, bool &closeIt)
 		res.build(req, c.getDefaultConfig());
 		c.setResponse(res.serialize());
 	}
+	size_t missing = c.missingBody();
+	c.setDrain(missing <= MAX_DRAIN ? missing : 0);
 	c.clearIn();
 	_fds[i].events = POLLOUT;
 }
@@ -283,7 +309,14 @@ void	Server::handelWrite(size_t i, bool &closeIt)
 		return;
 	}
 	if (c.isResponseSent())
+	{
+		if (c.getDrain() > 0)
+		{
+			_fds[i].events = POLLIN;
+			return;
+		}
 		closeIt = true;
+	}
 }
 
 void	Server::run()

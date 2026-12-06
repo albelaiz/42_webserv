@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   ConfigParser.cpp                                   :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
+/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/21 17:10:53 by emad              #+#    #+#             */
-/*   Updated: 2026/11/29 19:58:24 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/12/06 20:21:10 by yaamaich         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -208,6 +208,8 @@ static size_t parseBodySize(const std::string& value)
 {
     if (value.empty())
         throw std::runtime_error("Config Error: Empty body size");
+    if (!std::isdigit(static_cast<unsigned char>(value[0])))
+        throw std::runtime_error("Config Error: Invalid body size: " + value);
 
     char* end;
     unsigned long size = std::strtoul(value.c_str(), &end, 10);

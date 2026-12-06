@@ -92,7 +92,7 @@ private:
     static std::string trim(const std::string& s);
     static const char* reasonPhrase(int code);
     static void        setFail(Result& r, int code);
-    static void        setCloexec(int fd);
+    static void        closeInheritedFds();
     static void        setNonBlock(int fd);
     static void        closeFd(int& fd);
 };

@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <csignal>
 #include <cstdlib>
+#include <iostream>
 #include <ctime>
 #include <new>
 
@@ -54,20 +55,18 @@ bool CGI::start(Config& config)
         }
 
         std::signal(SIGPIPE, SIG_IGN);
+        std::cout.flush();
         _pid = fork();
         if (_pid == 0)
         {
             std::signal(SIGPIPE, SIG_DFL);
             if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0)
-                _exit(1);
-            close(in[0]);
-            close(in[1]);
-            close(out[0]);
-            close(out[1]);
+                std::exit(1);
+            closeInheritedFds();
             if (!dir.empty() && chdir(dir.c_str()) < 0)
-                _exit(1);
+                std::exit(1);
             execve(argv[0], argv, &envp[0]);
-            _exit(1);
+            std::exit(1);
         }
 
 
@@ -81,8 +80,6 @@ bool CGI::start(Config& config)
 
         setNonBlock(_inFd);
         setNonBlock(_outFd);
-        setCloexec(_inFd);
-        setCloexec(_outFd);
 
         if (_config.body.empty())
             closeFd(_inFd);

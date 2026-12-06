@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Client.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: imatouil <imatouil@student.42.fr>          +#+  +:+       +#+        */
+/*   By: yaamaich <yaamaich@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/10 22:33:33 by imatouil          #+#    #+#             */
-/*   Updated: 2026/12/03 21:52:08 by imatouil         ###   ########.fr       */
+/*   Updated: 2026/12/06 20:21:03 by yaamaich         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -17,11 +17,14 @@
 
 Client::Client()
 	: _fd(-1), _in(""), _out(""), _sent(0),
-	  _defaultConfig(NULL), _lastActivity(std::time(NULL)) {}
+	  _defaultConfig(NULL), _lastActivity(std::time(NULL)),
+	  _addr("127.0.0.1"), _port("0"), _drainLeft(0) {}
 
-Client::Client(int fd, const ServerConfig* config)
+Client::Client(int fd, const ServerConfig* config,
+			   const std::string& addr, const std::string& port)
 	: _fd(fd), _in(""), _out(""), _sent(0),
-	  _defaultConfig(config), _lastActivity(std::time(NULL)) {}
+	  _defaultConfig(config), _lastActivity(std::time(NULL)),
+	  _addr(addr), _port(port), _drainLeft(0) {}
 
 Client::Client(const Client& obj)
 	: _fd(obj._fd),
@@ -29,7 +32,10 @@ Client::Client(const Client& obj)
 	  _out(obj._out),
 	  _sent(obj._sent),
 	  _defaultConfig(obj._defaultConfig),
-	  _lastActivity(obj._lastActivity) {}
+	  _lastActivity(obj._lastActivity),
+	  _addr(obj._addr),
+	  _port(obj._port),
+	  _drainLeft(obj._drainLeft) {}
 
 Client& Client::operator=(const Client& obj)
 {
@@ -41,6 +47,9 @@ Client& Client::operator=(const Client& obj)
 		_sent = obj._sent;
 		_defaultConfig = obj._defaultConfig;
 		_lastActivity = obj._lastActivity;
+		_addr = obj._addr;
+		_port = obj._port;
+		_drainLeft = obj._drainLeft;
 	}
 	return (*this);
 }
@@ -65,6 +74,16 @@ const ServerConfig* Client::getDefaultConfig() const
 std::time_t Client::getLastActivity() const
 {
 	return (_lastActivity);
+}
+
+const std::string& Client::getAddr() const
+{
+	return (_addr);
+}
+
+const std::string& Client::getPort() const
+{
+	return (_port);
 }
 
 bool	Client::hasPendingOut() const
@@ -177,4 +196,45 @@ void	Client::setResponse(const std::string& head, std::string& body)
 void	Client::clearIn()
 {
 	std::string().swap(_in);
+}
+
+size_t	Client::missingBody() const
+{
+	size_t headerEnd = _in.find("\r\n\r\n");
+	if (headerEnd == std::string::npos)
+		return (0);
+	std::string headers = lowerStr(_in.substr(0, headerEnd));
+	if (headers.find("\r\ntransfer-encoding:") != std::string::npos)
+		return (0);
+	size_t pos = headers.find("\r\ncontent-length:");
+	if (pos == std::string::npos)
+		return (0);
+	unsigned long len = std::strtoul(headers.c_str() + pos + 17, NULL, 10);
+	size_t have = _in.size() - (headerEnd + 4);
+	return (have < len ? len - have : 0);
+}
+
+void	Client::setDrain(size_t bytes)
+{
+	_drainLeft = bytes;
+}
+
+size_t	Client::getDrain() const
+{
+	return (_drainLeft);
+}
+
+bool	Client::drainSocket()
+{
+	char buffer[65536];
+	ssize_t n = recv(_fd, buffer, sizeof(buffer), 0);
+
+	if (n <= 0)
+		return (false);
+	_lastActivity = std::time(NULL);
+	if ((size_t)n >= _drainLeft)
+		_drainLeft = 0;
+	else
+		_drainLeft -= n;
+	return (_drainLeft > 0);
 }
