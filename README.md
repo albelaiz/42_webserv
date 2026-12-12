@@ -4,76 +4,112 @@
 
 ## Description
 
-Webserv is an HTTP server written in C++ 98, built to understand how HTTP works under the hood. It can be tested with a real web browser and compared against NGINX.
+Webserv is an HTTP server written in C++98 as part of the 42 curriculum. The goal of the project is to understand how web servers work internally by implementing an HTTP server from scratch, including network communication, HTTP request parsing, response generation, configuration handling, and CGI execution.
 
-**Features**
-- Non-blocking I/O driven by a single `poll()` loop (listening sockets included)
-- Multiple `interface:port` pairs, each serving different content
-- `GET`, `POST` and `DELETE` methods
-- Static website serving, directory listing, default index files
-- File uploads from clients
-- HTTP redirections and custom/default error pages
-- CGI execution based on file extension (chunked requests are un-chunked)
-- Configurable client body size limit
+The server can be accessed using a standard web browser or tested with command-line tools such as `curl`. Its configuration is inspired by NGINX.
+
+### Features
+
+- Non-blocking I/O managed through a single `poll()` event loop, including listening sockets.
+- Support for multiple listening interface and port combinations.
+- Support for the HTTP methods `GET`, `POST`, and `DELETE`.
+- Static file serving, directory listings, and default index files.
+- Client file uploads.
+- HTTP redirections and custom or default error pages.
+- CGI (Common Gateway Interface) execution based on file extensions.
+- Decoding of chunked request bodies before CGI execution.
+- Configurable maximum client request body size.
 
 ## Instructions
 
-**Build**
+### Prerequisites
+
+- A C++ compiler supporting the C++98 standard.
+- `make`.
+- A Unix-like environment supporting POSIX sockets and `poll()`.
+- A web browser or `curl` for manual testing.
+- The appropriate script interpreter when testing CGI scripts.
+
+### Compilation
+
+From the root of the Git repository, run:
+
 ```bash
-make        # builds ./webserv
-make clean  # removes object files
-make fclean # removes objects and binary
-make re     # full rebuild
+make
 ```
-Compiled with `c++ -Wall -Wextra -Werror -std=c++98`.
 
-**Run**
+The executable is named `webserv`. The project is compiled using the following flags:
+
+```text
+-Wall -Wextra -Werror -std=c++98
+```
+
+Other available Makefile commands:
+
+| Command | Description |
+| --- | --- |
+| `make clean` | Removes object files. |
+| `make fclean` | Removes object files and the executable. |
+| `make re` | Cleans and rebuilds the project. |
+
+### Execution
+
+Run the server with a configuration file:
+
 ```bash
-./webserv [configuration file]
+./webserv configs/default.conf
 ```
-If no file is given, a default path is used.
 
-**Configuration** (inspired by NGINX's `server` block)
-```nginx
-server {
-    listen 127.0.0.1:8080;
-    client_max_body_size 1M;
-    error_page 404 /errors/404.html;
+You can also start the server without specifying a configuration file to use its built-in default configuration path:
 
-    location / {
-        methods GET POST DELETE;
-        root /var/www/site;
-        index index.html;
-        autoindex off;
-    }
-    location /upload {
-        methods POST;
-        upload_store /var/www/uploads;
-    }
-    location /old {
-        return 301 /new;
-    }
-    location /cgi-bin {
-        cgi_ext .py;
-    }
-}
-```
-> Directive names above are examples — adapt them to the ones your parser supports.
-
-**Test**
 ```bash
-curl -i http://localhost:8080/
-curl -X POST -F "file=@test.txt" http://localhost:8080/upload
-curl -X DELETE http://localhost:8080/upload/test.txt
+./webserv
 ```
+
+### Configuration
+
+The configuration file defines how the server handles incoming HTTP requests. It can be used to configure listening addresses and ports, document roots, allowed HTTP methods, index files, directory listings, uploads, redirections, error pages, CGI execution, and client body size limits.
+
+Refer to the configuration files supplied with the repository for the exact supported directives and syntax.
+
+### Usage and testing
+
+For a server configured to listen on `127.0.0.1:8080`, open the following URL in a browser:
+
+```text
+http://127.0.0.1:8080/
+```
+
+Alternatively, send an HTTP GET request using `curl`:
+
+```bash
+curl -i http://127.0.0.1:8080/
+```
+
+For a configuration that enables uploads and deletion at `/upload`, the following commands illustrate POST and DELETE requests using a disposable test file:
+
+```bash
+printf 'Webserv test file\n' > test.txt
+curl -i -X POST -F 'file=@test.txt' http://127.0.0.1:8080/upload
+curl -i -X DELETE http://127.0.0.1:8080/upload/test.txt
+```
+
+Adjust the port, routes, and uploaded filename to match the active configuration. The expected status codes and responses depend on the configured routes and allowed methods.
+
+Stop the server with `Ctrl+C`.
 
 ## Resources
 
-- [RFC 1945 – HTTP/1.0](https://datatracker.ietf.org/doc/html/rfc1945)
-- [RFC 9110 – HTTP Semantics](https://datatracker.ietf.org/doc/html/rfc9110)
-- [RFC 3875 – CGI 1.1](https://datatracker.ietf.org/doc/html/rfc3875)
-- [NGINX documentation](https://nginx.org/en/docs/)
-- [Beej's Guide to Network Programming](https://beej.us/guide/bgnet/)
+### Documentation and references
 
-**AI usage**
-AI was used to <describe tasks, e.g. explain HTTP/CGI concepts, suggest test ideas, review the README>. All AI-generated content was reviewed, tested and understood by the team, and peer-reviewed before use.
+- [RFC 1945 — HTTP/1.0](https://datatracker.ietf.org/doc/html/rfc1945): HTTP/1.0 protocol fundamentals.
+- [RFC 9110 — HTTP Semantics](https://datatracker.ietf.org/doc/html/rfc9110): HTTP methods, headers, status codes, and semantics.
+- [RFC 9112 — HTTP/1.1](https://datatracker.ietf.org/doc/html/rfc9112): HTTP/1.1 message syntax, framing, and chunked transfer coding.
+- [RFC 3875 — CGI/1.1](https://datatracker.ietf.org/doc/html/rfc3875): CGI interfaces, environment variables, and communication with scripts.
+- [NGINX documentation](https://nginx.org/en/docs/): Reference for web server behavior and configuration concepts.
+- [Beej's Guide to Network Programming](https://beej.us/guide/bgnet/): Introduction to socket programming and network communication.
+- [Linux manual pages](https://man7.org/linux/man-pages/): Reference for system calls and functions such as `socket()`, `bind()`, `listen()`, `accept()`, `poll()`, `fork()`, `execve()`, and `waitpid()`.
+
+### AI usage
+
+AI was used solely for studying and learning, helping us better understand HTTP, networking, sockets, CGI, and web server architecture.

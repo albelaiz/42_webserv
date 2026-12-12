@@ -1,8 +1,0 @@
-https://www.tutorialspoint.com/cplusplus/cpp_web_programming.htm
-
-
-https://simplifycpp.org/books/minibooklet/mini_booklet_Network_Programming_in_CPP.pdf
-
-https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Messages
-
-https://www.rfc-editor.org/info/rfc7230/#section-3.2
